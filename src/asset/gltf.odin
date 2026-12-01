@@ -393,7 +393,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
 
             // Global transform for the skeleton
             global_translation := [3]f32{0, 0, 0}
-            global_rotation: linalg.Quaternionf32 = 1
+            global_rotation: quaternion128 = 1
             global_scale := [3]f32{1, 1, 1}
             for node in gltf_asset.nodes {
                 children, ok := node.children.?

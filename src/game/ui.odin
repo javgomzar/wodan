@@ -423,7 +423,7 @@ UI_Table_enumerated_array :: proc(
         
         for id, id_index in U {
             format := "%v"
-            if float, ok := field.type.variant.(runtime.Type_Info_Float); ok {
+            if float, ok := field.type.variant.(^runtime.Type_Info_Float); ok {
                 format = "%.3f"
             }
             col_value := reflect.struct_field_value(elements[id], field)

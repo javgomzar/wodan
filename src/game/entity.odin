@@ -28,7 +28,7 @@ Entity :: struct {
     name:       string,
     tags:       Tags,
     position:   [3]f32,
-    rotation:   linalg.Quaternionf32,
+    rotation:   quaternion128,
     scale:      [3]f32,
     velocity:   [3]f32,
     animator:   asset.Animator,

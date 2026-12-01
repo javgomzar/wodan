@@ -155,24 +155,12 @@ add_asset :: proc(manager: ^Manager, asset: ^Asset, path: string, files: ..strin
 write :: proc(manager: ^Manager, asset: ^Asset) {
     total_size := size_of(File_Header)
 
-    material_id_to_index := make(map[ID]u32)
-    defer delete(material_id_to_index)
-    material_id_to_index[0] = 0
-
-    texture_id_to_index := make(map[ID]u32)
-    defer delete(texture_id_to_index)
-    texture_id_to_index[0] = 0
-
-    skeleton_id_to_index := make(map[ID]u32)
-    defer delete(skeleton_id_to_index)
-
     for id, index in asset.textures {
         texture := get_texture(manager, id)
         if texture == nil {
             log.error("Failed to find asset texture with ID ", id, " when writing asset file ", asset.path, ".", sep="")
         }
-        total_size += get_serialized_size_texture(texture)
-        texture_id_to_index[id] = u32(index+1)
+        total_size += get_serialized_size(texture^)
     }
 
     for id, index in asset.materials {
@@ -181,8 +169,7 @@ write :: proc(manager: ^Manager, asset: ^Asset) {
             log.error("Failed to find asset material with ID", id, "when writing asset file.")
         }
         else {
-            total_size += get_serialized_size_material(material)
-            material_id_to_index[id] = u32(index+1)
+            total_size += get_serialized_size(material^)
         }
     }
 
@@ -192,7 +179,7 @@ write :: proc(manager: ^Manager, asset: ^Asset) {
             log.error("Failed to find asset mesh with ID", id, "when writing asset file.")
         }
         else {
-            total_size += get_serialized_size_mesh(mesh)
+            total_size += get_serialized_size(mesh^)
         }
     }
 
@@ -202,8 +189,7 @@ write :: proc(manager: ^Manager, asset: ^Asset) {
             log.error("Failed to find asset skeleton with ID", id, "when writing asset file.")
         }
         else {
-            total_size += get_serialized_size_skeleton(skeleton)
-            skeleton_id_to_index[id] = u32(index)
+            total_size += get_serialized_size(skeleton^)
         }
     }
 
@@ -213,7 +199,7 @@ write :: proc(manager: ^Manager, asset: ^Asset) {
             log.error("Failed to find asset animation with ID", id, "when writing asset file.")
         }
         else {
-            total_size += get_serialized_size_animation(animation)
+            total_size += get_serialized_size(animation^)
         }
     }
 
@@ -232,31 +218,31 @@ write :: proc(manager: ^Manager, asset: ^Asset) {
 
     for id in asset.textures {
         texture := get_texture(manager, id)
-        size := serialize_texture(block, texture)
+        size := serialize(block, texture^)
         block = block[size:]
     }
 
     for id in asset.materials {
         material := get_material(manager, id)
-        size := serialize_material(block, material, texture_id_to_index)
+        size := serialize(block, material^)
         block = block[size:]
     }
 
     for id in asset.meshes {
         mesh := get_mesh(manager, id)
-        size := serialize_mesh(block, mesh, material_id_to_index)
+        size := serialize(block, mesh^)
         block = block[size:]
     }
 
     for id in asset.skeletons {
         skeleton := get_skeleton(manager, id)
-        size := serialize_skeleton(block, skeleton)
+        size := serialize(block, skeleton^)
         block = block[size:]
     }
 
     for id in asset.animations {
         animation := get_animation(manager, id)
-        size := serialize_animation(block, animation, skeleton_id_to_index)
+        size := serialize(block, animation^)
         block = block[size:]
     }
 
@@ -299,35 +285,35 @@ load :: proc(manager: ^Manager, asset: ^Asset, path: string) {
     for &id in asset.textures {
         texture := add_texture(manager)
         id = texture.id
-        size := deserialize_texture(texture, block)
+        size := deserialize(block, texture^)
         block = block[size:]
     }
 
     for &id in asset.materials {
         material := add_material(manager)
         id = material.id
-        size := deserialize_material(material, block, asset.textures)
+        size := deserialize(block, material^)
         block = block[size:]
     }
 
     for &id in asset.meshes {
         mesh := add_mesh(manager)
         id = mesh.id
-        size := deserialize_mesh(mesh, block, asset.materials)
+        size := deserialize(block, mesh)
         block = block[size:]
     }
 
     for &id in asset.skeletons {
         skeleton := add_skeleton(manager)
         id = skeleton.id
-        size := deserialize_skeleton(skeleton, block)
+        size := deserialize(block, skeleton)
         block = block[size:]
     }
 
     for &id in asset.animations {
         animation := add_animation(manager)
         id = animation.id
-        size := deserialize_animation(animation, block, asset.skeletons)
+        size := deserialize(block, animation)
         block = block[size:]
     }
 

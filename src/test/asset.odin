@@ -44,8 +44,8 @@ test_serialization_matrix :: proc(t: ^testing.T) {
     mat: matrix[4,6]f32 = {
         1, 2, 3, 4, 5, 6,
        -1,-2,-3,-4,-5,-6,
-        0,-0, 9, 9, 9, 1E-60,
-        9, 9, 9, 9, 9, 1E60,
+        0,-0, 9, 9, 9, 1E-20,
+        9, 9, 9, 9, 9, 1E20,
     }
 
     expected_size := asset.get_serialized_size_matrix(mat)
@@ -56,9 +56,72 @@ test_serialization_matrix :: proc(t: ^testing.T) {
     testing.expect(t, expected_size == bytes_written)
     
     loaded_mat: matrix[4,6]f32
-    loaded_size := asset.deserialize_matrix(&loaded_mat, memory)
+    loaded_size := asset.deserialize_matrix(memory, &loaded_mat)
     testing.expect(t, loaded_size == expected_size)
     testing.expect(t, mat == loaded_mat)
+}
+
+@(test)
+test_serialization_struct :: proc(t: ^testing.T) {
+    Test_Enum :: enum {
+        First_Value,
+        Second_Value,
+        Third_Value
+    }
+
+    Test_Struct :: struct {
+        test_bool: bool,
+        test_int: i32,
+        test_uint: u64,
+        test_float: f32,
+        test_string: string,
+        test_complex: complex32,
+        test_quaternion: quaternion128,
+        test_slice: []i32,
+        test_array: [3]f32,
+        test_enum: Test_Enum,
+        test_ptr: rawptr,
+    }
+
+    test_struct := Test_Struct{
+        test_bool = true,
+        test_int = 42069,
+        test_uint = 42,
+        test_float = 3.14,
+        test_string = "This is a test string.",
+        test_complex = complex(7, 7),
+        test_quaternion = quaternion(w=0.5, x=0.5, y=0.5, z=0.5),
+        test_slice = {1, 2, 3, 4},
+        test_array = {0.618, 1.618, 1E10},
+        test_enum = Test_Enum.Second_Value,
+        test_ptr = rawptr(uintptr(1)),
+    }
+
+    expected_size := asset.get_serialized_size(test_struct)
+    memory := make([]byte, expected_size)
+    defer delete(memory)
+
+    bytes_written := asset.serialize(memory, test_struct)
+    testing.expect(t, expected_size == bytes_written)
+
+    load_struct: Test_Struct
+    load_size := asset.deserialize(memory, load_struct)
+    testing.expect(t, bytes_written == load_size)
+
+    testing.expect(t, test_struct.test_bool == load_struct.test_bool)
+    testing.expect(t, test_struct.test_int == load_struct.test_int)
+    testing.expect(t, test_struct.test_uint == load_struct.test_uint)
+    testing.expect(t, test_struct.test_float == load_struct.test_float)
+    testing.expect(t, test_struct.test_string == load_struct.test_string)
+    testing.expect(t, test_struct.test_complex == load_struct.test_complex)
+    testing.expect(t, test_struct.test_quaternion == load_struct.test_quaternion)
+    testing.expect(t, slice.equal(test_struct.test_slice, load_struct.test_slice))
+    testing.expect(t, test_struct.test_array == test_struct.test_array)
+    testing.expect(t, test_struct.test_enum == load_struct.test_enum)
+    testing.expect(t, load_struct.test_ptr == nil)
+
+    delete(load_struct.test_string)
+    delete(load_struct.test_slice)
 }
 
 @(test)
@@ -66,7 +129,7 @@ test_serialization_material :: proc(t: ^testing.T) {
     material: asset.Material = asset.default_material
     material.name = "Test"
 
-    expected_size := asset.get_serialized_size_material(&material)
+    expected_size := asset.get_serialized_size(material)
     memory := make([]byte, expected_size)
     defer delete(memory)
 
@@ -74,20 +137,20 @@ test_serialization_material :: proc(t: ^testing.T) {
     defer delete(texture_id_to_index)
     texture_id_to_index[0] = 0
 
-    write_size := asset.serialize_material(memory, &material, texture_id_to_index)
+    write_size := asset.serialize(memory, material)
     testing.expect(t, expected_size == write_size)
 
     deserialized_material: asset.Material
-    read_size := asset.deserialize_material(&deserialized_material, memory, {})
+    read_size := asset.deserialize(memory, deserialized_material)
     testing.expect(t, write_size == read_size)
 
+    testing.expect(t, material.name == deserialized_material.name)
+    delete(deserialized_material.name)
     testing.expect(t, material.base_color == deserialized_material.base_color)
     testing.expect(t, material.metallic == deserialized_material.metallic)
     testing.expect(t, material.roughness == deserialized_material.roughness)
     testing.expect(t, material.emissive == deserialized_material.emissive)
     testing.expect(t, material.specular == deserialized_material.specular)
-
-    delete(deserialized_material.name)
 }
 
 @(test)
@@ -155,19 +218,15 @@ test_serialization_mesh :: proc(t: ^testing.T) {
 
     mesh.primitives = primitives[:]
 
-    expected_size := asset.get_serialized_size_mesh(&mesh)
+    expected_size := asset.get_serialized_size(mesh)
     block := make([]byte, expected_size)
     defer delete(block)
 
-    material_id_to_index := make(map[asset.ID]u32)
-    defer delete(material_id_to_index)
-    material_id_to_index[0] = 0
-
-    write_size := asset.serialize_mesh(block, &mesh, material_id_to_index)
+    write_size := asset.serialize(block, mesh)
     testing.expect(t, expected_size == write_size)
 
     deserialized_mesh: asset.Mesh
-    read_size := asset.deserialize_mesh(&deserialized_mesh, block, {})
+    read_size := asset.deserialize(block, deserialized_mesh)
     testing.expect(t, write_size == read_size)
 
     testing.expect(t, mesh.name == deserialized_mesh.name)
@@ -217,18 +276,18 @@ test_serialization_skeleton :: proc(t: ^testing.T) {
         },
     }
     
-    expected_size := asset.get_serialized_size_skeleton(&skeleton)
+    expected_size := asset.get_serialized_size(skeleton)
     memory := make([]byte, expected_size)
     defer delete(memory)
-    
-    bytes_written := asset.serialize_skeleton(memory, &skeleton)
+    bytes_written := asset.serialize(memory, skeleton)
     testing.expect(t, expected_size == bytes_written)
 
-    loaded_skeleton: asset.Skeleton 
-    asset.deserialize_skeleton(&loaded_skeleton, memory)
+    loaded_skeleton: asset.Skeleton
+    asset.deserialize(memory, loaded_skeleton)
     defer delete(loaded_skeleton.joints)
     testing.expect(t, skeleton.root_joint == loaded_skeleton.root_joint)
     testing.expect(t, len(skeleton.joints) == len(loaded_skeleton.joints))
+
     for joint, index in skeleton.joints {
         loaded_joint := loaded_skeleton.joints[index]
         testing.expect(t, joint.id == loaded_joint.id)
@@ -284,17 +343,14 @@ test_serialization_animation :: proc(t: ^testing.T) {
         },
     }
 
-    skeleton_id_to_index: map[asset.ID]u32
-    defer delete(skeleton_id_to_index)
-    skeleton_id_to_index[1] = 0
-
-    expected_size := asset.get_serialized_size_animation(&animation)
+    expected_size := asset.get_serialized_size(animation)
     memory := make([]byte, expected_size)
     defer delete(memory)
-    bytes_written := asset.serialize_animation(memory, &animation, skeleton_id_to_index)
+    bytes_written := asset.serialize(memory, animation)
     testing.expect(t, expected_size == bytes_written)
+
     loaded_animation: asset.Animation
-    loaded_size := asset.deserialize_animation(&loaded_animation, memory, {1})
+    loaded_size := asset.deserialize(memory, loaded_animation)
     testing.expect(t, expected_size == loaded_size)
 
     testing.expect(t, animation.name == loaded_animation.name)

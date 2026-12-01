@@ -413,9 +413,9 @@ push_mesh :: proc(
     mesh:        ^asset.Mesh,
     pipeline:    Shader_Pipeline_ID,
     color:       [4]f32 = {1, 1, 1, 1},
-    translation: linalg.Vector3f32 = 0,
-    rotation:    linalg.Quaternionf32 = 1,
-    scale:       linalg.Vector3f32 = 1,
+    translation: [3]f32 = 0,
+    rotation:    quaternion128 = 1,
+    scale:       [3]f32 = 1,
     animator:    ^asset.Animator = nil,
     outline:     bool = false,
 ) {
