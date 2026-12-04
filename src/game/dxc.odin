@@ -798,6 +798,8 @@ initialize_pipeline :: proc(id: Shader_Pipeline_ID, renderer: ^Renderer_Context)
     #partial switch id {
         case .Winding_Number, .Text_Stencil, .Text_Bezier_Exterior_Stencil, .Text_Bezier_Interior_Stencil, .Text_Clean_Stencil:
             pipeline_desc.BlendState.RenderTarget[0].RenderTargetWriteMask = 0
+        case .Screen_Texture:
+            pipeline_desc.BlendState.RenderTarget[0].SrcBlendAlpha = .ZERO
     }
 
     hr := renderer.device->CreateGraphicsPipelineState(&pipeline_desc, d3d12.IPipelineState_UUID, (^rawptr)(pipeline))

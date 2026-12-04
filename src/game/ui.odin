@@ -45,6 +45,7 @@ UI_Draw_Flag :: enum {
     Fillbar,
     Slider,
     Checkbox,
+    Dropdown,
 }
 
 UI_Draw_Flags :: bit_set[UI_Draw_Flag]
@@ -88,6 +89,7 @@ UI_Context :: struct {
     delta_time:    f32,
     input:         ^common.Input_Context,
     asset_manager: ^asset.Manager,
+    render_group:  ^Render_Group,
     pool:          pool.Pool(UI_Element),
     
     root:          ^UI_Element,
@@ -104,6 +106,7 @@ initialize_ui_context :: proc(memory: ^Game_Memory) {
     if error != nil do log.fatal("Failed to initialize UI element pool")
     memory.ui_context.input = &memory.input
     memory.ui_context.asset_manager = &memory.asset_manager
+    memory.ui_context.render_group = &memory.render_group
 }
 
 reload_ui_context :: proc(memory: ^Game_Memory) {
@@ -487,22 +490,35 @@ UI_Slider :: proc(name: string, color: [4]f32, width: f32 = 128, height: f32 = 1
     return element
 }
 
-UI_Animator :: proc(name: string, animator: ^asset.Animator) {
+UI_Animator :: proc(name: string, entity: ^Entity) {
+    animator := &entity.animator
+    animation := animator.animation
+
     checkbox_name := fmt.tprintf("%s.checkbox", name)
-    checkbox := UI_Checkbox(checkbox_name, alignments = {.Min, .Center})
+    checkbox := UI_Checkbox(checkbox_name)
     animator.active = checkbox.active
 
-    row_name := fmt.tprintf("%s.row", name)
+    first_row_name := fmt.tprintf("%s.first_row", name)
     animation_name := fmt.tprintf("%s.animation", name)
-    first_row := UI_Row(row_name, checkbox, UI_Text(animation_name, animator.animation.name))
+    first_row := UI_Row(first_row_name, checkbox, UI_Text(animation_name, animation.name), alignments = {.Min, .Center})
+
+    debug_name := fmt.tprintf("%s.debug", name)
+    debug_checkbox := UI_Checkbox(debug_name)
+    if debug_checkbox.active {
+        push_debug_skeleton(ui_context.render_group, entity.position, animator.skeleton, animator.poses)
+    }
+
+    last_row_name := fmt.tprintf("%s.last_row", name)
+    debug_text_name := fmt.tprintf("%s.debug_text", name)
+    last_row := UI_Row(last_row_name, debug_checkbox, UI_Text(debug_text_name, "Skeleton"), alignments = {.Min, .Center})
 
     slider_name := fmt.tprintf("%s.slider", name)
     slider := UI_Slider(slider_name, Color[.Red])
     if slider.dragged {
-        animator.time = slider.value * animator.animation.duration
+        animator.time = slider.value * animation.duration
     }
     else {
-        slider.value = animator.time / animator.animation.duration
+        slider.value = animator.time / animation.duration
     }
 
     time_name := fmt.tprintf("%s.time", name)
@@ -510,9 +526,45 @@ UI_Animator :: proc(name: string, animator: ^asset.Animator) {
         first_row,
         slider,
         UI_Text(time_name, "Time: %.3f", animator.time),
+        last_row,
         alignments = {.Min, .Center},
         flags = {},
         draw = {.Rect}
+    )
+}
+
+UI_Dropdown :: proc(
+    name: string,
+    text: string,
+    elements: ..^UI_Element,
+    alignments: [2]UI_Alignment = {.Center, .Center},
+    pad: [2]f32 = {10, 10},
+    flags: UI_Flags = {},
+    draw: UI_Draw_Flags = {.Rect}
+) {
+
+    arrow_name := fmt.tprintf("%s.arrow", name)
+    arrow := create_ui_element(
+        arrow_name,
+        {{.Pixels, 16}, {.Pixels, 16}},
+        color = Color[.Magenta],
+        draw = {.Dropdown}
+    )
+
+    row_name := fmt.tprintf("%s.row", name)
+    text_name := fmt.tprintf("%s.text")
+    row := UI_Row(row_name, arrow, UI_Text(text_name, text))
+
+    children := make([]^UI_Element, len(elements) + 1, context.temp_allocator)
+    children[0] = row
+    copy(children[1:], elements)
+    
+    element := create_ui_element(
+        name,
+        {{.Max_Children, 0}, {.Sum_Children, 0}},
+        ..children,
+        alignments = alignments,
+        pad = pad,
     )
 }
 
@@ -563,8 +615,10 @@ update_ui :: proc(memory: ^Game_Memory) {
         UI_Table("timing_table", memory.time_records, alignments = [2]UI_Alignment{.Max, .Max})
         common.clear_time_records()
     }
-    entity := &memory.entity_manager.entities[1]
-    UI_Animator("Test_animator", &entity.animator)
+    entity := &memory.entity_manager.entities[2]
+    UI_Animator("test_animator", entity)
+
+    UI_Dropdown("test_dropdown", "Dropdown", alignments = {.Max, .Center})
 
     compute_layout()
 
@@ -587,7 +641,11 @@ update_ui :: proc(memory: ^Game_Memory) {
         element.position = position
 
         if .Checkbox in element.draw_flags && element.active {
-            push_rect(render_group, position.x + 5, position.y + 5, element.sizes.x.value - 10, element.sizes.y.value - 10)
+            push_rect(
+                render_group,
+                position.x + 5, position.y + 5,
+                element.sizes.x.value - 10, element.sizes.y.value - 10,
+            )
         }
 
         if .Rect in element.draw_flags {
@@ -619,6 +677,15 @@ update_ui :: proc(memory: ^Game_Memory) {
                 pen := position - {0, rect.top}
                 push_text(render_group, element.text, pen.x, pen.y, element.points, element.font, element.color)
             }
+        }
+
+        if .Dropdown in element.draw_flags {
+            push_rect(
+                render_group,
+                position.x, position.y,
+                element.sizes.x.value, element.sizes.y.value,
+                ui_context.asset_manager.catalog.system.textures[1]
+            )
         }
 
         element, element.next = element.next, nil

@@ -1,4 +1,4 @@
-package asset
+package ass
 
 import "base:runtime"
 import "core:log"
@@ -179,6 +179,11 @@ get_serialized_size :: proc(value: any) -> (size: int) {
                 field_value := reflect.struct_field_value(value, field)
                 size += get_serialized_size(field_value)
             }
+        case ^runtime.Type_Info_Union:
+            tag := any{rawptr(uintptr(value.data) + info.tag_offset), info.tag_type.id}
+            size = get_serialized_size(tag)
+            variant_value := reflect.get_union_variant(value)
+            size += get_serialized_size(variant_value)
         case ^runtime.Type_Info_Pointer, ^runtime.Type_Info_Multi_Pointer, ^runtime.Type_Info_Procedure:
             size = 0
         case:
@@ -360,6 +365,12 @@ serialize :: proc(memory: []byte, value: any) -> (size: int) {
                         block = block[element_size:]
                     }
             }
+        case ^runtime.Type_Info_Union:
+            tag := any{rawptr(uintptr(value.data) + info.tag_offset), info.tag_type.id}
+            size = serialize(memory, tag)
+            block := memory[size:]
+            variant_value := reflect.get_union_variant(value)
+            size += serialize(block, variant_value)
         case ^runtime.Type_Info_Pointer, ^runtime.Type_Info_Multi_Pointer, ^runtime.Type_Info_Procedure:
             size = 0
         case:
@@ -422,6 +433,13 @@ deserialize :: proc(memory: []byte, value: any) -> (size: int) {
                 size += field_size
                 block = block[field_size:]
             }
+        case ^runtime.Type_Info_Union:
+            tag := any{rawptr(uintptr(value.data) + info.tag_offset), info.tag_type.id}
+            tag_size := deserialize(memory, tag)
+            block := memory[tag_size:]
+            size += tag_size
+            variant_value := reflect.get_union_variant(value)
+            size += deserialize(block, variant_value)
         case:
             log.fatal("Not implemented")
     }

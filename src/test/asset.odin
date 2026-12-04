@@ -125,6 +125,27 @@ test_serialization_struct :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_serialization_union :: proc(t: ^testing.T) {
+    Test_Union_Type :: union{int, struct {x: f32, y: f32}, string}
+
+    test_union: Test_Union_Type = "Hello"
+    expected_size := asset.get_serialized_size(test_union)
+    memory := make([]byte, expected_size)
+    defer delete(memory)
+
+    bytes_written := asset.serialize(memory, test_union)
+    testing.expect(t, expected_size == bytes_written)
+
+    load_union: Test_Union_Type
+    load_size := asset.deserialize(memory, load_union)
+    testing.expect(t, bytes_written == load_size)
+
+    testing.expect(t, load_union.(string) == test_union.(string))
+
+    delete(load_union.(string))
+}
+
+@(test)
 test_serialization_material :: proc(t: ^testing.T) {
     material: asset.Material = asset.default_material
     material.name = "Test"

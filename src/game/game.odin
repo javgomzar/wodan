@@ -2,7 +2,6 @@ package game
 
 import "core:log"
 import "core:math"
-import "core:math/linalg"
 import "../common"
 import "../asset"
 
@@ -15,8 +14,18 @@ initialize_game_state :: proc(memory: ^Game_Memory) {
     asset.initialize_manager(asset_manager)
     
     // Add assets here
+    asset.add_asset(asset_manager, &asset_manager.catalog.male, "file/asset/animation/male.ass",
+        "file/asset/animation/Male.glb",
+        force_process = true
+    )
+
+    asset.add_asset(asset_manager, &asset_manager.catalog.female, "file/asset/animation/female.ass",
+        "file/asset/animation/Female.glb",
+        force_process = true
+    )
+
     asset.add_asset(asset_manager, &asset_manager.catalog.animation, "file/asset/animation/animation.ass",
-        "file/asset/animation/Standard_Walking.glb",
+        "file/asset/animation/UAL1_Standard.glb",
         force_process = true
     )
     
@@ -85,9 +94,6 @@ update_game_state :: proc(memory: ^Game_Memory) {
 
     update_ui(memory)
     update_entities(memory)
-
-    // skeleton_id := asset_manager.catalog.animation.skeletons[0]
-    // push_debug_skeleton(render_group, skeleton_id)
 
     send_render_text_commands(render_group)
     render(memory)

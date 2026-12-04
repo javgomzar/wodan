@@ -6,7 +6,7 @@ import "core:math/linalg"
 import w32 "core:sys/windows"
 import "vendor:directx/d3d12"
 import "vendor:directx/dxgi"
-import "../asset"
+import "../ass"
 import "../common"
 
 when ODIN_OS == .Windows {
@@ -19,7 +19,7 @@ D3D12_Frame_Context :: struct {
     fence_value:   u64,
 }
 
-D3D12_get_primitive_topology :: proc(primitive: asset.Topology) -> d3d12.PRIMITIVE_TOPOLOGY {
+D3D12_get_primitive_topology :: proc(primitive: ass.Topology) -> d3d12.PRIMITIVE_TOPOLOGY {
     switch primitive {
         case .Point:          return .POINTLIST
         case .Line:           return .LINELIST
@@ -111,7 +111,7 @@ D3D12_Ring_Buffer :: struct {
 allocate_from_ring_buffer :: proc(buffer: ^D3D12_Ring_Buffer, data: Per_Draw_Data) -> d3d12.GPU_VIRTUAL_ADDRESS {
     assert(buffer.offset + size_of(Per_Draw_Data) < RING_BUFFER_SIZE)
     pointer := ([^]byte)(buffer.mapped)[buffer.offset:]
-    asset.dump_to_memory(pointer[:256], data)
+    ass.dump_to_memory(pointer[:256], data)
     offset := u64(buffer.offset)
     buffer.offset += 256
     return buffer->GetGPUVirtualAddress() + offset
@@ -199,7 +199,7 @@ Renderer_Context :: struct {
         poses_memory:           rawptr,
     },
     root_signature:             ^d3d12.IRootSignature,
-    textures:                   map[asset.ID]u32,
+    textures:                   map[ass.ID]u32,
     shader_compiler:            DXC_Compiler,
     shaders:                    [Shader_ID]DXC_Shader,
     shader_pipelines:           [Shader_Pipeline_ID]^d3d12.IPipelineState,
@@ -210,7 +210,7 @@ Renderer_Context :: struct {
 EVENT_ALL_ACCESS :: w32.DWORD(0x1F0003)
 
 initialize_renderer :: proc(
-    asset_manager: ^asset.Manager,
+    asset_manager: ^ass.Manager,
     renderer: ^Renderer_Context,
     render_group: ^Render_Group,
 ) {
@@ -488,8 +488,13 @@ initialize_renderer :: proc(
     create_render_target_views(renderer)
 
     // Shader resource views
-    n_textures: u32 = 1 + u32(len(asset_manager.items.texture))
-
+    n_textures: u32 = 1
+    for id, texture in asset_manager.registry {
+        #partial switch variant in texture.data {
+            case ass.Texture:
+                n_textures += 1
+        }
+    }
     n_srv_descriptors := n_textures
 
     srv_handle: d3d12.CPU_DESCRIPTOR_HANDLE
@@ -552,47 +557,49 @@ initialize_renderer :: proc(
 
 {
     // Vertex buffers
-    static_positions: [dynamic]asset.Vertex_Position
+    static_positions: [dynamic]ass.Vertex_Position
     defer delete(static_positions)
-    static_attributes: [dynamic]asset.Vertex_Attributes
+    static_attributes: [dynamic]ass.Vertex_Attributes
     defer delete(static_attributes)
-    static_joints: [dynamic]asset.Vertex_Joint
+    static_joints: [dynamic]ass.Vertex_Joint
     defer delete(static_joints)
     static_indices: [dynamic]u32
     defer delete(static_indices)
 
     // Asset related vertex buffers: meshes and fonts
-    for id, mesh in asset_manager.items.mesh {
-        for &primitive in mesh.primitives {
-            primitive.position_offset = len(static_positions)
-            append(&static_positions, ..primitive.positions)
-            delete(primitive.positions)
+    for id, asset in asset_manager.registry {
+        switch variant in asset.data {
+            case Mesh:
+                for &primitive in mesh.primitives {
+                    primitive.position_offset = len(static_positions)
+                    append(&static_positions, ..primitive.positions)
+                    delete(primitive.positions)
 
-            if len(primitive.attributes) > 0 {
-                primitive.attribute_offset = len(static_attributes)
-                append(&static_attributes, ..primitive.attributes)
-                delete(primitive.attributes)
-            }
-            if len(primitive.indices) > 0 {
-                primitive.index_offset = len(static_indices)
-                append(&static_indices, ..primitive.indices)
-                delete(primitive.indices)
-            }
-            if len(primitive.joints) > 0 {
-                primitive.joint_offset = len(static_joints)
-                append(&static_joints, ..primitive.joints)
-                delete(primitive.joints)
-            }
+                    if len(primitive.attributes) > 0 {
+                        primitive.attribute_offset = len(static_attributes)
+                        append(&static_attributes, ..primitive.attributes)
+                        delete(primitive.attributes)
+                    }
+                    if len(primitive.indices) > 0 {
+                        primitive.index_offset = len(static_indices)
+                        append(&static_indices, ..primitive.indices)
+                        delete(primitive.indices)
+                    }
+                    if len(primitive.joints) > 0 {
+                        primitive.joint_offset = len(static_joints)
+                        append(&static_joints, ..primitive.joints)
+                        delete(primitive.joints)
+                    }
+                }
+            case Texture:
+                barrier := create_texture(renderer, texture, &srv_handle)
+                append(&resource_barriers, barrier)
+            case Font: 
         }
-    }
-
-    for id, texture in asset_manager.items.texture {
-        barrier := create_texture(renderer, texture, &srv_handle)
-        append(&resource_barriers, barrier)
     }
     
     for name, &font in asset_manager.fonts {
-        asset.load_font_vertices(&font, &static_positions, &static_indices)
+        ass.load_font_vertices(&font, &static_positions, &static_indices)
     }
 
     renderer.static_buffers.position = create_static_buffer(renderer, static_positions[:])
@@ -646,16 +653,16 @@ initialize_renderer :: proc(
 
     // Dynamic vertex buffers
     for i in 0..<N_BACK_BUFFERS {
-        render_group.positions.capacity = DYNAMIC_BUFFER_SIZE / size_of(asset.Vertex_Position)
+        render_group.positions.capacity = DYNAMIC_BUFFER_SIZE / size_of(ass.Vertex_Position)
         renderer.dynamic_buffers[i].position, renderer.dynamic_buffers[i].position_memory = create_mapped_buffer(
             renderer.device,
-            u32(render_group.positions.capacity * size_of(asset.Vertex_Position))
+            u32(render_group.positions.capacity * size_of(ass.Vertex_Position))
         )
     
-        render_group.attributes.capacity = DYNAMIC_BUFFER_SIZE / size_of(asset.Vertex_Attributes)
+        render_group.attributes.capacity = DYNAMIC_BUFFER_SIZE / size_of(ass.Vertex_Attributes)
         renderer.dynamic_buffers[i].attribute, renderer.dynamic_buffers[i].attribute_memory = create_mapped_buffer(
             renderer.device,
-            u32(render_group.attributes.capacity * size_of(asset.Vertex_Attributes))
+            u32(render_group.attributes.capacity * size_of(ass.Vertex_Attributes))
         )
         
         render_group.indices.capacity = DYNAMIC_BUFFER_SIZE / size_of(u32)
@@ -664,10 +671,10 @@ initialize_renderer :: proc(
             u32(render_group.indices.capacity * size_of(u32))
         )
     
-        render_group.text_vertices.capacity = DYNAMIC_BUFFER_SIZE / size_of(asset.Vertex_Text)
+        render_group.text_vertices.capacity = DYNAMIC_BUFFER_SIZE / size_of(ass.Vertex_Text)
         renderer.dynamic_buffers[i].text_instance, renderer.dynamic_buffers[i].text_instance_memory = create_mapped_buffer(
             renderer.device, 
-            u32(render_group.text_vertices.capacity * size_of(asset.Vertex_Text))
+            u32(render_group.text_vertices.capacity * size_of(ass.Vertex_Text))
         )
     
         render_group.text_offsets.capacity = DYNAMIC_BUFFER_SIZE / size_of(u32)
@@ -684,9 +691,9 @@ initialize_renderer :: proc(
     }
 
     render_group.indices.memory = cast([^]u32)renderer.dynamic_buffers[0].position_memory
-    render_group.positions.memory = cast([^]asset.Vertex_Position)renderer.dynamic_buffers[0].attribute_memory
-    render_group.attributes.memory = cast([^]asset.Vertex_Attributes)renderer.dynamic_buffers[0].index_memory
-    render_group.text_vertices.memory = cast([^]asset.Vertex_Text)renderer.dynamic_buffers[0].text_instance_memory
+    render_group.positions.memory = cast([^]ass.Vertex_Position)renderer.dynamic_buffers[0].attribute_memory
+    render_group.attributes.memory = cast([^]ass.Vertex_Attributes)renderer.dynamic_buffers[0].index_memory
+    render_group.text_vertices.memory = cast([^]ass.Vertex_Text)renderer.dynamic_buffers[0].text_instance_memory
     render_group.text_offsets.memory = cast([^]u32)renderer.dynamic_buffers[0].text_offset_memory
     render_group.poses.memory = cast([^][16]f32)renderer.dynamic_buffers[0].poses_memory
 
@@ -757,7 +764,7 @@ initialize_renderer :: proc(
 
 create_texture :: proc(
     renderer: ^Renderer_Context, 
-    texture: ^asset.Texture, 
+    texture: ^ass.Texture, 
     srv_handle: ^d3d12.CPU_DESCRIPTOR_HANDLE,
 ) -> d3d12.RESOURCE_BARRIER {
     format: dxgi.FORMAT
@@ -765,6 +772,7 @@ create_texture :: proc(
         case 1:    format = .R8_UNORM
         case 2:    format = .R8G8_UNORM
         case 3, 4: format = .R8G8B8A8_UNORM
+        case: log.fatal("Invalid channel number.")
     }
     texture_desc := d3d12.RESOURCE_DESC{
         Dimension = .TEXTURE2D,
@@ -806,6 +814,7 @@ create_texture :: proc(
             row_dst := dst_mem
             for col in 0..<texture.height {
                 copy(row_dst[:3], src_mem[:3])
+                row_dst[3] = 0xff
                 row_dst = row_dst[4:]
                 src_mem = src_mem[3:]
             }
@@ -814,8 +823,8 @@ create_texture :: proc(
     }
     else {
         for row in 0..<n_rows {
-            copy(dst_mem[:src_pitch], src_mem[:src_pitch])
-            dst_mem = dst_mem[dst_pitch:]
+            copy(dst_mem[:dst_pitch], src_mem[:src_pitch])
+            dst_mem = dst_mem[subresource_footprint.Footprint.RowPitch:]
             src_mem = src_mem[src_pitch:]
         }
     }
@@ -1062,9 +1071,9 @@ render :: proc(memory: ^Game_Memory) {
         n_vertex_buffers := u32(1)
         vertex_buffers := [3]d3d12.VERTEX_BUFFER_VIEW{
             {
-                BufferLocation = positions->GetGPUVirtualAddress() + u64(entry.positions.offset * size_of(asset.Vertex_Position)),
-                SizeInBytes = u32(entry.positions.count * size_of(asset.Vertex_Position)),
-                StrideInBytes = size_of(asset.Vertex_Position),
+                BufferLocation = positions->GetGPUVirtualAddress() + u64(entry.positions.offset * size_of(ass.Vertex_Position)),
+                SizeInBytes = u32(entry.positions.count * size_of(ass.Vertex_Position)),
+                StrideInBytes = size_of(ass.Vertex_Position),
             },
             {},
             {},
@@ -1072,18 +1081,18 @@ render :: proc(memory: ^Game_Memory) {
 
         if entry.attributes.count > 0 {
             vertex_buffers[1] = {
-                BufferLocation = attributes->GetGPUVirtualAddress() + u64(entry.attributes.offset * size_of(asset.Vertex_Attributes)),
-                SizeInBytes = u32(entry.attributes.count * size_of(asset.Vertex_Attributes)),
-                StrideInBytes = size_of(asset.Vertex_Attributes),
+                BufferLocation = attributes->GetGPUVirtualAddress() + u64(entry.attributes.offset * size_of(ass.Vertex_Attributes)),
+                SizeInBytes = u32(entry.attributes.count * size_of(ass.Vertex_Attributes)),
+                StrideInBytes = size_of(ass.Vertex_Attributes),
             }
             n_vertex_buffers += 1
         }
 
         if entry.joints.count > 0 {
             vertex_buffers[n_vertex_buffers] = {
-                BufferLocation = joints->GetGPUVirtualAddress() + u64(entry.joints.offset * size_of(asset.Vertex_Joint)),
-                SizeInBytes = u32(entry.joints.count * size_of(asset.Vertex_Joint)),
-                StrideInBytes = size_of(asset.Vertex_Joint),
+                BufferLocation = joints->GetGPUVirtualAddress() + u64(entry.joints.offset * size_of(ass.Vertex_Joint)),
+                SizeInBytes = u32(entry.joints.count * size_of(ass.Vertex_Joint)),
+                StrideInBytes = size_of(ass.Vertex_Joint),
             }
             n_vertex_buffers += 1
 
@@ -1161,18 +1170,18 @@ render :: proc(memory: ^Game_Memory) {
     hr := renderer.command_queue->Signal(renderer.fence, renderer.frame)
     if hr < 0 do log.fatal("Failed to signal fence")
 
-    asset.clear_vertex_buffer(&group.positions)
-    asset.clear_vertex_buffer(&group.attributes)
-    asset.clear_vertex_buffer(&group.indices)
-    asset.clear_vertex_buffer(&group.text_vertices)
-    asset.clear_vertex_buffer(&group.text_offsets)
-    asset.clear_vertex_buffer(&group.poses)
+    ass.clear_vertex_buffer(&group.positions)
+    ass.clear_vertex_buffer(&group.attributes)
+    ass.clear_vertex_buffer(&group.indices)
+    ass.clear_vertex_buffer(&group.text_vertices)
+    ass.clear_vertex_buffer(&group.text_offsets)
+    ass.clear_vertex_buffer(&group.poses)
 
     next_frame_index := (frame_index + 1) % N_BACK_BUFFERS
-    group.positions.memory = cast([^]asset.Vertex_Position)renderer.dynamic_buffers[next_frame_index].position_memory
-    group.attributes.memory = cast([^]asset.Vertex_Attributes)renderer.dynamic_buffers[next_frame_index].attribute_memory
+    group.positions.memory = cast([^]ass.Vertex_Position)renderer.dynamic_buffers[next_frame_index].position_memory
+    group.attributes.memory = cast([^]ass.Vertex_Attributes)renderer.dynamic_buffers[next_frame_index].attribute_memory
     group.indices.memory = cast([^]u32)renderer.dynamic_buffers[next_frame_index].index_memory
-    group.text_vertices.memory = cast([^]asset.Vertex_Text)renderer.dynamic_buffers[next_frame_index].text_instance_memory
+    group.text_vertices.memory = cast([^]ass.Vertex_Text)renderer.dynamic_buffers[next_frame_index].text_instance_memory
     group.text_offsets.memory = cast([^]u32)renderer.dynamic_buffers[next_frame_index].text_offset_memory
     group.poses.memory = cast([^][16]f32)renderer.dynamic_buffers[next_frame_index].poses_memory
 }

@@ -147,7 +147,13 @@ Render_Light :: struct {
     diffuse:          f32,
 }
 
-Sort_Key :: distinct f32
+Sort_Key :: enum {
+    Background,
+    Terrain,
+    Meshes,
+    UI,
+    Debug,
+}
 
 Render_Entry :: struct {
     key:              Sort_Key,
@@ -205,11 +211,11 @@ add_entry :: proc(
     topology:       asset.Topology,
     pipeline:       Shader_Pipeline_ID,
     dynamic_buffer: bool,
-    key:            Sort_Key = 0,
+    key:            Sort_Key = .Meshes,
     transform:      matrix[4, 4]f32 = 1,
     material:       asset.Material = asset.default_material,
 ) -> ^Render_Entry {
-    entry := Render_Entry{
+    input := Render_Entry{
         topology = topology,
         key = key,
         pipeline = pipeline,
@@ -218,8 +224,15 @@ add_entry :: proc(
         dynamic_buffer = dynamic_buffer,
     }
     
-    append(&group.commands, entry)
-    return &group.commands[len(group.commands) - 1]
+    append(&group.commands, input)
+    index := len(group.commands) - 1
+    for i := index - 1; i >= 0; i -= 1 {
+        if group.commands[index].key < group.commands[i].key {
+            group.commands[index], group.commands[i] = group.commands[i], group.commands[index]
+            index -= 1
+        }
+    }
+    return &group.commands[index]
 }
 
 push_point :: proc(group: ^Render_Group, point: [2]f32, color: [4]f32 = {1, 1, 1, 1}) {
@@ -259,9 +272,16 @@ push_segment_world :: proc(
     vertices[1] = {end.x, end.y, end.z}
 }
 
-push_debug_skeleton :: proc(group: ^Render_Group, skeleton: ^asset.Skeleton, poses: []asset.Joint_Pose) {
+push_debug_skeleton :: proc(group: ^Render_Group, position: [3]f32, skeleton: ^asset.Skeleton, poses: []asset.Joint_Pose) {
     n_segments := len(skeleton.joints) - 1
-    entry := add_entry(group, .Line, .Debug_Skeleton, true, material = asset.get_default_material(Color[.Yellow]))
+    entry := add_entry(
+        group, 
+        .Line, 
+        .Debug_Skeleton, 
+        true, 
+        material = asset.get_default_material(Color[.Yellow]),
+        key = .Debug,
+    )
     entry.positions = asset.push_vertices(&group.positions, 2 * n_segments)
 
     current_index := 0
@@ -284,8 +304,16 @@ push_debug_skeleton :: proc(group: ^Render_Group, skeleton: ^asset.Skeleton, pos
             pose := poses[index]
             transform := parent_transform * linalg.matrix4_from_trs_f32(pose.translation, pose.rotation, pose.scale) * bone.inverse_bind
             parent_transform = parent_transform * parent.inverse_bind
-            entry.positions.memory[2*current_index] = {transform[0, 3], transform[1, 3], transform[2, 3]}
-            entry.positions.memory[2*current_index+1] = {parent_transform[0, 3], parent_transform[1, 3], parent_transform[2, 3]}
+            entry.positions.memory[2*current_index] = {
+                position.x + transform[0, 3],
+                position.y + transform[1, 3],
+                position.z + transform[2, 3]
+            }
+            entry.positions.memory[2*current_index+1] = {
+                position.x + parent_transform[0, 3],
+                position.y + parent_transform[1, 3],
+                position.z + parent_transform[2, 3]
+            }
             current_index += 1
         }
     }
@@ -296,7 +324,8 @@ push_rect :: proc(
     left: f32, top: f32,
     width: f32, height: f32,
     texture: asset.ID = 0,
-    color: [4]f32 = {1, 1, 1, 1}
+    color: [4]f32 = {1, 1, 1, 1},
+    key: Sort_Key = .UI,
 ) {
     pipeline: Shader_Pipeline_ID = texture != 0 ? .Screen_Texture : .Screen_Triangle
     entry := add_entry(group,
@@ -316,8 +345,8 @@ push_rect :: proc(
     entry.attributes = asset.push_vertices(&group.attributes, 4)
     attributes := entry.attributes.memory
     attributes[0] = { color = color, texture = {0, 1} }
-    attributes[1] = { color = color, texture = {1, 1} } 
-    attributes[2] = { color = color, texture = {0, 0} } 
+    attributes[1] = { color = color, texture = {1, 1} }
+    attributes[2] = { color = color, texture = {0, 0} }
     attributes[3] = { color = color, texture = {1, 0} }
 }
 
@@ -572,7 +601,7 @@ send_render_text_commands :: proc(group: ^Render_Group) {
 }
 
 push_sky :: proc(group: ^Render_Group) {
-    entry := add_entry(group, .Triangle, .Sky, true)
+    entry := add_entry(group, .Triangle, .Sky, dynamic_buffer = true, key = .Background)
 
     entry.positions = asset.push_vertices(&group.positions, 8)
     vertices := entry.positions.memory

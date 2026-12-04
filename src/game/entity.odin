@@ -12,7 +12,6 @@ Tag :: enum u64 {
     Render,
     Movable,
     Animated,
-    Debug_Skeleton,
 }
 
 Tags :: bit_set[Tag]
@@ -32,7 +31,7 @@ Entity :: struct {
     scale:      [3]f32,
     velocity:   [3]f32,
     animator:   asset.Animator,
-    mesh:       ^asset.Mesh,
+    asset:      ^asset.Asset,
 }
 
 MAX_ENTITIES :: 256
@@ -46,14 +45,23 @@ Entity_Manager :: struct {
 initialize_entity_manager :: proc(asset_manager: ^asset.Manager, manager: ^Entity_Manager) {
     manager.first_free = 1
 
-    // Test entity for animation
-    test_entity := create_entity(manager)
-    test_entity.name = "Test entity"
-    test_entity.tags = {.Render, .Animated }
-    test_entity.mesh = asset.get_mesh(asset_manager, asset_manager.catalog.animation.meshes[0])
-    skeleton := asset.get_skeleton(asset_manager, asset_manager.catalog.animation.skeletons[0])
+    // Male
+    male := create_entity(manager)
+    male.name = "Male"
+    male.tags = { .Render, .Animated }
+    male.asset = &asset_manager.catalog.male
     animation := asset.get_animation(asset_manager, asset_manager.catalog.animation.animations[0])
-    asset.start_animator(&test_entity.animator, skeleton, animation)
+    skeleton := asset.get_skeleton(asset_manager, male.asset.skeletons[0])
+    asset.start_animator(&male.animator, skeleton, animation)
+
+    // Female
+    female := create_entity(manager)
+    female.name = "Female"
+    female.tags = { .Render, .Animated }
+    female.asset = &asset_manager.catalog.female
+    skeleton = asset.get_skeleton(asset_manager, female.asset.skeletons[0])
+    asset.start_animator(&female.animator, skeleton, animation)
+    female.position = {2, 0, 0}
 }
 
 create_entity :: proc(manager: ^Entity_Manager) -> ^Entity {
@@ -114,22 +122,20 @@ update_entities :: proc(memory: ^Game_Memory) {
         entity := &manager.entities[i]
 
         if .Render in entity.tags {
-            assert(entity.mesh != nil)
+            assert(entity.asset != nil)
             animator := .Animated in entity.tags ? &entity.animator : nil
-            push_mesh(
-                &memory.render_group,
-                entity.mesh,
-                .Mesh,
-                translation = entity.position,
-                rotation = entity.rotation,
-                scale = entity.scale,
-                animator = animator,
-            )
-        }
-
-        if .Debug_Skeleton in entity.tags {
-            assert(entity.animator.skeleton != nil)
-            push_debug_skeleton(&memory.render_group, entity.animator.skeleton, entity.animator.poses)
+            for mesh_id in entity.asset.meshes {
+                mesh := asset.get_mesh(&memory.asset_manager, mesh_id)
+                push_mesh(
+                    &memory.render_group,
+                    mesh,
+                    .Mesh,
+                    translation = entity.position,
+                    rotation = entity.rotation,
+                    scale = entity.scale,
+                    animator = animator,
+                )
+            }
         }
 
         if .Animated in entity.tags {

@@ -1,4 +1,4 @@
-package asset
+package ass
 
 import "core:os"
 import "core:log"
@@ -216,13 +216,7 @@ parse_gltf_json :: proc(memory: []byte) -> GLTF_Asset {
     return gltf_asset
 }
 
-import_glb_asset :: proc(manager: ^Manager, path: string) -> (
-    meshes:     [dynamic]ID,
-    materials:  [dynamic]ID,
-    textures:   [dynamic]ID,
-    skeletons:  [dynamic]ID,
-    animations: [dynamic]ID,
-) {
+import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
     path := path
     arena: vmem.Arena
     error := vmem.arena_init_growing(&arena)
@@ -257,13 +251,21 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
     n_skeletons  := len(gltf_asset.skins)
     n_animations := len(gltf_asset.animations)
 
+    textures := make([dynamic]ID, context.temp_allocator)
+    materials := make([dynamic]ID, context.temp_allocator)
+    skeletons := make([dynamic]ID, context.temp_allocator)
+
     // Load textures
     if n_images > 0 {
         start_textures := common.get_wall_clock()
         for gltf_image in gltf_asset.images {
             bufferview := gltf_asset.bufferViews[gltf_image.bufferView]
             image_memory := gltf_asset.buffers[bufferview.buffer].memory[bufferview.byteOffset:]
-            texture := add_texture(manager)
+            texture := add_asset_by_type(manager, Texture)
+            defer {
+                append(ids, texture.id)
+                append(&textures, texture.id)
+            }
             pixels := stbi.load_from_memory(
                 raw_data(image_memory),
                 i32(bufferview.byteLength),
@@ -276,7 +278,6 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
             texture.pixels = make([]byte, pixels_size)
             copy(texture.pixels, pixels[:pixels_size])
             stbi.image_free(pixels)
-            append(&textures, texture.id)
         }
         end_textures := common.get_wall_clock()
         log.info("GLTF:", n_images, n_images > 1 ? "textures" : "texture", "loaded in",
@@ -288,8 +289,12 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
     if n_materials > 0 {
         start_materials := common.get_wall_clock()
         for gltf_material in gltf_asset.materials {
-            material := add_material(manager)
+            material := add_asset_by_type(manager, Material)
             material.name = strings.clone(gltf_material.name)
+            defer {
+                append(ids, material.id)
+                append(&materials, material.id)
+            }
     
             base_color, ok_color := gltf_material.pbrMetallicRoughness.baseColorFactor.?
             if !ok_color do base_color = {1, 1, 1, 1}
@@ -322,8 +327,6 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
                     material.texture.pbr = textures[image_index]
                 }
             }
-    
-            append(&materials, material.id)
         }
         end_materials := common.get_wall_clock()
         log.info("GLTF:", n_materials, n_materials > 1? "materials" : "material", "loaded in", 
@@ -336,30 +339,60 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
 
         // Keeping track of joint nodes for each skeleton
         skeleton_node_to_index := make([]map[int]Joint_ID, n_skeletons)
-        defer delete(skeleton_node_to_index)
+        defer {
+            for skeleton_map in skeleton_node_to_index {
+                delete(skeleton_map)
+            }
+            delete(skeleton_node_to_index)
+        }
 
         // Load skins
         for skin, skin_index in gltf_asset.skins {
-            skeleton := add_skeleton(manager)
-            skeleton.joints = make([]Joint, len(skin.joints))
-            defer append(&skeletons, skeleton.id)
+            skeleton := add_asset_by_type(manager, Skeleton)
+            n_joints := len(skin.joints)
+            skeleton.joints = make([]Joint, n_joints)
+            defer {
+                append(&skeletons, skeleton.id);
+                append(ids, skeleton.id)
+            }
 
             skeleton_node_to_index[skin_index] = make(map[int]Joint_ID)
             node_to_index := &skeleton_node_to_index[skin_index]
 
-            // Build map node_index -> joint_index
-            for node_index, joint_index in skin.joints {
-                joint := &skeleton.joints[joint_index]
-                joint.id = Joint_ID(joint_index)
-                joint.parent = -1
-                node_to_index[node_index] = joint.id
+            // Sort by name
+            Joint_Entry :: struct {
+                name: string,
+                node_index: int,
+                joint_index: int
             }
-            
-            // Build hierarchy
+            entries := make([]Joint_Entry, n_joints)
             for node_index, joint_index in skin.joints {
                 gltf_joint := gltf_asset.nodes[node_index]
+                entries[joint_index] = {
+                    name = gltf_joint.name,
+                    node_index = node_index,
+                    joint_index = joint_index,
+                }
+            }
+
+            slice.sort_by(entries, proc(a, b: Joint_Entry) -> bool {
+                return a.name < b.name
+            })
+
+            // Build map node_index -> joint_index
+            for entry, joint_index in entries {
                 joint := &skeleton.joints[joint_index]
-                joint.name = strings.clone(gltf_joint.name)
+                joint.id = Joint_ID(joint_index)
+                joint.name = strings.clone(entry.name)
+                joint.parent = -1
+                node_to_index[entry.node_index] = joint.id
+            }
+            delete(entries);
+            
+            // Build hierarchy
+            for node_index in skin.joints {
+                gltf_joint := gltf_asset.nodes[node_index]
+                joint := &skeleton.joints[node_to_index[node_index]]
 
                 if children, ok := gltf_joint.children.?; ok {
                     for child in children {
@@ -421,11 +454,10 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
             block := gltf_asset.buffers[bufferview.buffer].memory[bufferview.byteOffset + accessor.byteOffset:]
             matrices := cast([^]f32)raw_data(block)
             
-            for node_index, joint_index in skin.joints {
+            for node_index in skin.joints {
                 gltf_joint := gltf_asset.nodes[node_index]
+                joint_index := node_to_index[node_index]
                 joint := &skeleton.joints[joint_index]
-                joint.name = strings.clone(gltf_joint.name)
-                joint.id = Joint_ID(joint_index)
 
                 joint.local_pose.rotation = 1
                 if rotation, ok := gltf_joint.rotation.?; ok {
@@ -470,15 +502,14 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
                 }
                 joint.rest_pose = skeleton.global_transform * joint.rest_pose
             }
-
-            append(&skeletons, skeleton.id)
         }
 
         // Load animations
         for gltf_animation in gltf_asset.animations {
-            animation := add_animation(manager)
+            animation := add_asset_by_type(manager, Animation)
             animation.name = strings.clone(gltf_animation.name)
             animation.skeleton = 0
+            defer append(ids, animation.id)
 
             // Identify skeleton
             node_to_index: map[int]Joint_ID
@@ -487,14 +518,14 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
                     if channel.target.node in joint_map {
                         animation.skeleton = skeletons[skeleton_index]
                         node_to_index = joint_map
+                        break
                     }
-                    break
                 }
                 if animation.skeleton != 0 do break
             }
             if animation.skeleton == 0 do log.fatal("Failed to identify target skeleton for animation", gltf_animation.name)
 
-            skeleton := get_skeleton(manager, animation.skeleton)
+            skeleton := get_asset_by_type(manager, animation.skeleton, Skeleton)
             animation.channels = make([]Animation_Channel, len(gltf_animation.channels))
 
             for gltf_channel, channel_index in gltf_animation.channels {
@@ -562,8 +593,6 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
                 output_data := cast([^]f32)raw_data(output_bytes)
                 copy(channel.output, output_data[:output_accessor.count * output_components])                                
             }
-
-            append(&animations, animation.id)
         }
 
         end := common.get_wall_clock()
@@ -578,9 +607,10 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
     if n_meshes > 0 {
         start := common.get_wall_clock()
         for gltf_mesh in gltf_asset.meshes {
-            mesh := add_mesh(manager)
+            mesh := add_asset_by_type(manager, Mesh)
             mesh.name = strings.clone(gltf_mesh.name)
             mesh.primitives = make([]Primitive, len(gltf_mesh.primitives))
+            defer append(ids, mesh.id)
     
             for gltf_primitive, primitive_index in gltf_mesh.primitives {
                 primitive := &mesh.primitives[primitive_index]
@@ -693,7 +723,6 @@ import_glb_asset :: proc(manager: ^Manager, path: string) -> (
                     }
                 }
             }
-            append(&meshes, mesh.id)
         }
         end := common.get_wall_clock()
         log.info("GLTF:", n_meshes, n_meshes > 1? "meshes" : "mesh", "loaded in", 

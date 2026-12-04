@@ -1,4 +1,4 @@
-package asset
+package ass
 
 import "core:os"
 import "core:log"

@@ -1,4 +1,4 @@
-package asset
+package ass
 
 import "core:log"
 import "core:slice"
@@ -29,21 +29,6 @@ Material :: struct {
         specular: ID,
     },
     link: ^Material,
-}
-
-add_material :: proc(manager: ^Manager) -> ^Material {
-    material, error := pool.get(&manager.pools.material)
-    if error != nil do log.fatal("Failed to allocate material asset.")
-    material.id = create_id(manager)
-    manager.items.material[material.id] = material
-    return material
-}
-
-get_material :: proc(manager: ^Manager, id: ID) -> ^Material {
-    if id in manager.items.material {
-        return manager.items.material[id]
-    }
-    return nil
 }
 
 default_material := Material{
@@ -79,21 +64,6 @@ Mesh :: struct {
     name:       string,
     link:       ^Mesh,
     primitives: []Primitive,
-}
-
-add_mesh :: proc(manager: ^Manager) -> ^Mesh {
-    mesh, error := pool.get(&manager.pools.mesh)
-    if error != nil do log.fatal("Failed to allocate mesh asset.")
-    mesh.id = create_id(manager)
-    manager.items.mesh[mesh.id] = mesh
-    return mesh
-}
-
-get_mesh :: proc(manager: ^Manager, id: ID) -> ^Mesh {
-    if id in manager.items.mesh {
-        return manager.items.mesh[id]
-    }
-    return nil
 }
 
 release_mesh :: proc(mesh: ^Mesh) {

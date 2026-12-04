@@ -1,4 +1,4 @@
-package asset
+package ass
 
 import "core:log"
 import "core:math"
@@ -31,21 +31,6 @@ Skeleton :: struct {
     link:             ^Skeleton,
 }
 
-add_skeleton :: proc(manager: ^Manager) -> ^Skeleton {
-    skeleton, error := pool.get(&manager.pools.skeleton)
-    if error != nil do log.fatal("Failed to allocate skeleton asset.")
-    skeleton.id = create_id(manager)
-    manager.items.skeleton[skeleton.id] = skeleton
-    return skeleton
-}
-
-get_skeleton :: proc(manager: ^Manager, id: ID) -> ^Skeleton {
-    if id in manager.items.skeleton {
-        return manager.items.skeleton[id]
-    }
-    return nil
-}
-
 Animation_Target :: enum {
     Translation,
     Rotation,
@@ -75,21 +60,6 @@ Animation :: struct {
     skeleton: ID,
     duration: f32,
     channels: []Animation_Channel,
-}
-
-add_animation :: proc(manager: ^Manager) -> ^Animation {
-    animation, error := pool.get(&manager.pools.animation)
-    if error != nil do log.fatal("Failed to allocate animation asset.")
-    animation.id = create_id(manager)
-    manager.items.animation[animation.id] = animation
-    return animation
-}
-
-get_animation :: proc(manager: ^Manager, id: ID) -> ^Animation {
-    if id in manager.items.animation {
-        return manager.items.animation[id]
-    }
-    return nil
 }
 
 Animator_Loop :: enum {
@@ -227,7 +197,7 @@ update_animator :: proc(animator: ^Animator, dt: f32) {
             case .Scale:
                 pose.scale = value.xyz
             case .Weights:
-                log.fatal("Not implemented")
+                log.fatal("Not implemented.")
             case:
                 log.fatal("Invalid channel target", channel.target)
         }
