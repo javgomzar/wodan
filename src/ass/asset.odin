@@ -10,12 +10,9 @@ import stbi "vendor:stb/image"
 
 ID :: distinct u32
 
-Metadata :: struct {
-    source_path: string,
-}
-
 Asset :: struct {
     id: ID,
+    name: string,
     data: union {
         Material,
         Mesh,
@@ -57,7 +54,6 @@ Manager :: struct {
     language: Language,
     catalog:  Catalog,
     pool:     pool.Pool(Asset),
-    registry: map[string]ID,
     assets:   map[ID]^Asset,
 }
 
@@ -70,7 +66,7 @@ add_asset :: proc(manager: ^Manager) -> ^Asset {
     asset, error := pool.get(&manager.pool)
     if error != nil do log.fatal("Failed to allocate new asset.")
     asset.id = create_id(manager)
-    manager.registry[asset.id] = asset
+    manager.assets[asset.id] = asset
     return asset
 }
 
@@ -81,7 +77,7 @@ add_asset_by_type :: proc(manager: ^Manager, $T: typeid) -> ^T {
 }
 
 get_asset :: proc(manager: ^Manager, id: ID) -> ^Asset {
-    if asset, ok := manager.registry[id]; ok {
+    if asset, ok := manager.assets[id]; ok {
         return asset
     }
     return nil
@@ -132,7 +128,8 @@ add_asset_pack :: proc(manager: ^Manager, pack: ^Asset_Pack, path: string, files
                 case "svg":
                     graphic := add_asset_by_type(manager, Graphic)
                 case "ttf":
-                    font := add_asset_by_type()
+                    font := add_asset_by_type(manager, Font)
+
                 case "wav":
                     log.error("Asset_Pack file loading with extension", ext, "hasn't been implemented yet")
                 case:
@@ -210,7 +207,7 @@ load :: proc(manager: ^Manager, pack: ^Asset_Pack, path: string) {
 
     assets := make([]ID, header.asset_count)
     for &id in pack.assets {
-        asset := add_asset(manager)
+        asset := add_asset(manager,)
         size := deserialize(block, asset^)
         block = block[size:]
     }
@@ -222,6 +219,8 @@ release :: proc(manager: ^Manager, pack: ^Asset_Pack) {
     for id in pack.assets {
         asset := get_asset(manager, id)
         switch &variant in asset.data {
+            case Font:
+                release_font(&variant)
             case Material:
                 delete(variant.name)
             case Mesh:
@@ -245,14 +244,6 @@ release :: proc(manager: ^Manager, pack: ^Asset_Pack) {
     }
 }
 
-get_font :: proc(manager: ^Manager, name: string) -> ^Font {
-    if name not_in manager.fonts {
-        log.fatal("Failed to find '", name, "' font. Available fonts: ", slice.map_keys(manager.fonts), sep="")
-        return &manager.fonts["DejaVuSansMono"]
-    }
-    return &manager.fonts[name]
-}
-
 initialize_manager :: proc(manager: ^Manager) {
     manager.language = .English
 
@@ -261,12 +252,11 @@ initialize_manager :: proc(manager: ^Manager) {
         log.fatal("Failed to initialize asset memory pool.")
     }
     manager.next_id = 1
-    
-    add_font(manager, "DejaVuSansMono")
-    add_font(manager, "DejaVuSans")
-    add_font(manager, "BlackChancery")
 
-    add_asset_pack(manager, &manager.catalog.system, "file/asset/system/system.ass", 
+    add_asset_pack(manager, &manager.catalog.system, "file/asset/system/system.ass",
+        "file/asset/system/DejaVuSansMono.ttf",
+        "file/asset/system/DejaVuSans.ttf",
+        "file/asset/system/BlackChancery.ttf",
         "file/asset/system/grid.glb",
         "file/asset/system/empty.png",
         "file/asset/system/arrow.svg",

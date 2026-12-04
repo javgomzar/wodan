@@ -8,7 +8,7 @@ import "core:reflect"
 import "core:strings"
 import "base:runtime"
 import "core:container/pool"
-import "../asset"
+import "../ass"
 import "../common"
 
 
@@ -69,7 +69,7 @@ UI_Element :: struct {
     link:        ^UI_Element,
     
     text:      string,
-    font:      ^asset.Font,
+    font:      ^ass.Font,
     points:    f32,
     
     pad:         [2]f32,
@@ -88,7 +88,7 @@ UI_Context :: struct {
     frame:         u64,
     delta_time:    f32,
     input:         ^common.Input_Context,
-    asset_manager: ^asset.Manager,
+    asset_manager: ^ass.Manager,
     render_group:  ^Render_Group,
     pool:          pool.Pool(UI_Element),
     
@@ -145,7 +145,7 @@ create_ui_element :: proc(
     ui_context.last = element
 
     if len(text) > 0 {
-        element.font = asset.get_font(ui_context.asset_manager, font)
+        element.font = ass.get_font(ui_context.asset_manager, font)
         if element.font == nil {
             log.fatal("Failed to find font '", font, "'.", sep="")
         }
@@ -153,7 +153,7 @@ create_ui_element :: proc(
         element.points = points
 
         if sizes.x.type == .Text || sizes.y.type == .Text {
-            text_rect := asset.get_text_rect(element.font, text, 0, 0, points)
+            text_rect := ass.get_text_rect(element.font, text, 0, 0, points)
 
             if sizes.x.type == .Text {
                 element.sizes.x.value = text_rect.width
@@ -673,7 +673,7 @@ update_ui :: proc(memory: ^Game_Memory) {
 
         if .Text in element.draw_flags {
             if element.font != nil {
-                rect := asset.get_text_rect(element.font, element.text, 0, 0, element.points)
+                rect := ass.get_text_rect(element.font, element.text, 0, 0, element.points)
                 pen := position - {0, rect.top}
                 push_text(render_group, element.text, pen.x, pen.y, element.points, element.font, element.color)
             }

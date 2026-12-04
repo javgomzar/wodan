@@ -3,7 +3,7 @@ package game
 import "core:log"
 import "core:math"
 import "../common"
-import "../asset"
+import "../ass"
 
 
 @(export)

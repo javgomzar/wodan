@@ -2,7 +2,7 @@ package game
 
 import "core:log"
 import "core:math/linalg"
-import "../asset"
+import "../ass"
 import "../common"
 
 
@@ -22,16 +22,16 @@ Handle :: struct {
 }
 
 Entity :: struct {
-    handle:     Handle,
-    parent:     Handle,
-    name:       string,
-    tags:       Tags,
-    position:   [3]f32,
-    rotation:   quaternion128,
-    scale:      [3]f32,
-    velocity:   [3]f32,
-    animator:   asset.Animator,
-    asset:      ^asset.Asset,
+    handle:   Handle,
+    parent:   Handle,
+    name:     string,
+    tags:     Tags,
+    position: [3]f32,
+    rotation: quaternion128,
+    scale:    [3]f32,
+    velocity: [3]f32,
+    animator: ass.Animator,
+    mesh:     ^ass.Mesh,
 }
 
 MAX_ENTITIES :: 256
@@ -42,25 +42,25 @@ Entity_Manager :: struct {
     first_free: u32,
 }
 
-initialize_entity_manager :: proc(asset_manager: ^asset.Manager, manager: ^Entity_Manager) {
+initialize_entity_manager :: proc(asset_manager: ^ass.Manager, manager: ^Entity_Manager) {
     manager.first_free = 1
 
     // Male
     male := create_entity(manager)
     male.name = "Male"
     male.tags = { .Render, .Animated }
-    male.asset = &asset_manager.catalog.male
-    animation := asset.get_animation(asset_manager, asset_manager.catalog.animation.animations[0])
-    skeleton := asset.get_skeleton(asset_manager, male.asset.skeletons[0])
-    asset.start_animator(&male.animator, skeleton, animation)
+    // male.mesh = &asset_manager.catalog.male.assets[0]
+    // animation := ass.get_animation(asset_manager, asset_manager.catalog.animation.animations[0])
+    // skeleton := ass.get_skeleton(asset_manager, male.ass.skeletons[0])
+    // ass.start_animator(&male.animator, skeleton, animation)
 
     // Female
     female := create_entity(manager)
     female.name = "Female"
     female.tags = { .Render, .Animated }
-    female.asset = &asset_manager.catalog.female
-    skeleton = asset.get_skeleton(asset_manager, female.asset.skeletons[0])
-    asset.start_animator(&female.animator, skeleton, animation)
+    // female.asset = &asset_manager.catalog.female
+    // skeleton = ass.get_skeleton(asset_manager, female.ass.skeletons[0])
+    // ass.start_animator(&female.animator, skeleton, animation)
     female.position = {2, 0, 0}
 }
 
@@ -122,24 +122,24 @@ update_entities :: proc(memory: ^Game_Memory) {
         entity := &manager.entities[i]
 
         if .Render in entity.tags {
-            assert(entity.asset != nil)
+            assert(entity.mesh != nil)
             animator := .Animated in entity.tags ? &entity.animator : nil
-            for mesh_id in entity.asset.meshes {
-                mesh := asset.get_mesh(&memory.asset_manager, mesh_id)
-                push_mesh(
-                    &memory.render_group,
-                    mesh,
-                    .Mesh,
-                    translation = entity.position,
-                    rotation = entity.rotation,
-                    scale = entity.scale,
-                    animator = animator,
-                )
-            }
+            // for mesh_id in entity.ass.meshes {
+            //     mesh := ass.get_mesh(&memory.asset_manager, mesh_id)
+            //     push_mesh(
+            //         &memory.render_group,
+            //         mesh,
+            //         .Mesh,
+            //         translation = entity.position,
+            //         rotation = entity.rotation,
+            //         scale = entity.scale,
+            //         animator = animator,
+            //     )
+            // }
         }
 
         if .Animated in entity.tags {
-            asset.update_animator(&entity.animator, memory.delta_time)
+            ass.update_animator(&entity.animator, memory.delta_time)
         }
     }
 }

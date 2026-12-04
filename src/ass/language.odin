@@ -52,3 +52,10 @@ unicode_range_flags := [Language]Unicode_Range_Flags {
     .Russian = {.Cyrillic},
     .Greek   = {.Greek_Coptic},
 }
+
+get_language_glyph_count :: proc(language: Language) {
+    for range_flag in unicode_range_flags[language] {
+        
+    }
+}
+

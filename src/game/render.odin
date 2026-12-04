@@ -5,7 +5,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:mem"
 import "core:mem/virtual"
-import "../asset"
+import "../ass"
 
 
 Color_ID :: enum {
@@ -157,36 +157,36 @@ Sort_Key :: enum {
 
 Render_Entry :: struct {
     key:              Sort_Key,
-    topology:         asset.Topology,
+    topology:         ass.Topology,
     pipeline:         Shader_Pipeline_ID,
-    positions:        asset.Vertex_Buffer_Entry(asset.Vertex_Position),
-    attributes:       asset.Vertex_Buffer_Entry(asset.Vertex_Attributes),
-    joints:           asset.Vertex_Buffer_Entry(asset.Vertex_Joint),
-    pose:             asset.Vertex_Buffer_Entry([16]f32),
-    indices:          asset.Vertex_Buffer_Entry(u32),
-    instances:        asset.Vertex_Buffer_Entry(u32),
+    positions:        ass.Vertex_Buffer_Entry(ass.Vertex_Position),
+    attributes:       ass.Vertex_Buffer_Entry(ass.Vertex_Attributes),
+    joints:           ass.Vertex_Buffer_Entry(ass.Vertex_Joint),
+    pose:             ass.Vertex_Buffer_Entry([16]f32),
+    indices:          ass.Vertex_Buffer_Entry(u32),
+    instances:        ass.Vertex_Buffer_Entry(u32),
     transform:        matrix[4, 4]f32,
-    material:         asset.Material,
+    material:         ass.Material,
     dynamic_buffer:   bool,
 }
 
 Render_Group :: struct {
-    asset_manager: ^asset.Manager,
+    asset_manager: ^ass.Manager,
     width:         u32,
     height:        u32,
     arena:         virtual.Arena,
     camera:        Camera,
     light:         Render_Light,
-    positions:     asset.Vertex_Buffer(asset.Vertex_Position),
-    attributes:    asset.Vertex_Buffer(asset.Vertex_Attributes),
-    text_vertices: asset.Vertex_Buffer(asset.Vertex_Text),
-    text_offsets:  asset.Vertex_Buffer(u32),
-    poses:         asset.Vertex_Buffer([16]f32),
-    indices:       asset.Vertex_Buffer(u32),
+    positions:     ass.Vertex_Buffer(ass.Vertex_Position),
+    attributes:    ass.Vertex_Buffer(ass.Vertex_Attributes),
+    text_vertices: ass.Vertex_Buffer(ass.Vertex_Text),
+    text_offsets:  ass.Vertex_Buffer(u32),
+    poses:         ass.Vertex_Buffer([16]f32),
+    indices:       ass.Vertex_Buffer(u32),
     commands:      [dynamic]Render_Entry,
 }
 
-initialize_render_group :: proc(group: ^Render_Group, asset_manager: ^asset.Manager, width: u32, height: u32) {
+initialize_render_group :: proc(group: ^Render_Group, asset_manager: ^ass.Manager, width: u32, height: u32) {
     group.asset_manager = asset_manager
     group.width, group.height = width, height
     error := virtual.arena_init_growing(&group.arena, 64 * mem.Kilobyte)
@@ -208,12 +208,12 @@ initialize_render_group :: proc(group: ^Render_Group, asset_manager: ^asset.Mana
 
 add_entry :: proc(
     group:          ^Render_Group,
-    topology:       asset.Topology,
+    topology:       ass.Topology,
     pipeline:       Shader_Pipeline_ID,
     dynamic_buffer: bool,
     key:            Sort_Key = .Meshes,
     transform:      matrix[4, 4]f32 = 1,
-    material:       asset.Material = asset.default_material,
+    material:       ass.Material = ass.default_material,
 ) -> ^Render_Entry {
     input := Render_Entry{
         topology = topology,
@@ -244,10 +244,10 @@ push_segment_screen :: proc(group: ^Render_Group, start: [2]f32, end: [2]f32, co
         .Line,
         .Screen_Line,
         dynamic_buffer = true,
-        material = asset.get_default_material(color),
+        material = ass.get_default_material(color),
     )
 
-    entry.positions = asset.push_vertices(&group.positions, 2)
+    entry.positions = ass.push_vertices(&group.positions, 2)
     vertices := entry.positions.memory
     vertices[0] = {start.x, start.y, 0}
     vertices[1] = {end.x, end.y, 0}
@@ -263,26 +263,26 @@ push_segment_world :: proc(
         .Line,
         .World_Line,
         dynamic_buffer = true,
-        material = asset.get_default_material(color),
+        material = ass.get_default_material(color),
     )
 
-    entry.positions = asset.push_vertices(&group.positions, 2)
+    entry.positions = ass.push_vertices(&group.positions, 2)
     vertices := entry.positions.memory
     vertices[0] = {start.x, start.y, start.z}
     vertices[1] = {end.x, end.y, end.z}
 }
 
-push_debug_skeleton :: proc(group: ^Render_Group, position: [3]f32, skeleton: ^asset.Skeleton, poses: []asset.Joint_Pose) {
+push_debug_skeleton :: proc(group: ^Render_Group, position: [3]f32, skeleton: ^ass.Skeleton, poses: []ass.Joint_Pose) {
     n_segments := len(skeleton.joints) - 1
     entry := add_entry(
         group, 
         .Line, 
         .Debug_Skeleton, 
         true, 
-        material = asset.get_default_material(Color[.Yellow]),
+        material = ass.get_default_material(Color[.Yellow]),
         key = .Debug,
     )
-    entry.positions = asset.push_vertices(&group.positions, 2 * n_segments)
+    entry.positions = ass.push_vertices(&group.positions, 2 * n_segments)
 
     current_index := 0
     for bone, index in skeleton.joints {
@@ -323,7 +323,7 @@ push_rect :: proc(
     group: ^Render_Group,
     left: f32, top: f32,
     width: f32, height: f32,
-    texture: asset.ID = 0,
+    texture: ass.ID = 0,
     color: [4]f32 = {1, 1, 1, 1},
     key: Sort_Key = .UI,
 ) {
@@ -332,17 +332,17 @@ push_rect :: proc(
         topology = .Triangle_Strip,
         pipeline = pipeline,
         dynamic_buffer = true,
-        material = asset.get_default_material(color, texture),
+        material = ass.get_default_material(color, texture),
     )
 
-    entry.positions = asset.push_vertices(&group.positions, 4)
+    entry.positions = ass.push_vertices(&group.positions, 4)
     vertices := entry.positions.memory
     vertices[0] = { left, top, 0 }
     vertices[1] = { left + width, top, 0 }
     vertices[2] = { left, top + height, 0 }
     vertices[3] = { left + width, top + height, 0 }
 
-    entry.attributes = asset.push_vertices(&group.attributes, 4)
+    entry.attributes = ass.push_vertices(&group.attributes, 4)
     attributes := entry.attributes.memory
     attributes[0] = { color = color, texture = {0, 1} }
     attributes[1] = { color = color, texture = {1, 1} }
@@ -360,10 +360,10 @@ push_rect_outline :: proc(
         topology = .Line_Strip,
         pipeline = .Screen_Line,
         dynamic_buffer = true,
-        material = asset.get_default_material(color),
+        material = ass.get_default_material(color),
     )
 
-    entry.positions = asset.push_vertices(&group.positions, 5)
+    entry.positions = ass.push_vertices(&group.positions, 5)
     vertices := entry.positions.memory
     vertices[0] = { left, top, 0 }
     vertices[1] = { left + width, top, 0 }
@@ -383,10 +383,10 @@ push_triangle :: proc(
         topology = .Triangle,
         pipeline = .Screen_Triangle,
         dynamic_buffer = true,
-        material = asset.get_default_material(color),
+        material = ass.get_default_material(color),
     )
 
-    entry.positions = asset.push_vertices(&group.positions, 3)
+    entry.positions = ass.push_vertices(&group.positions, 3)
     vertices := entry.positions.memory
     vertices[0] = { p0.x, p0.y, 0 }
     vertices[1] = { p1.x, p1.y, 0 }
@@ -399,15 +399,15 @@ push_triangle_fan :: proc(
     vertices: [][2]f32,
     color: [4]f32 = {1, 1, 1, 1},
 ) {
-    entry := add_entry(group, .Triangle, pipeline, true, material = asset.get_default_material(color))
+    entry := add_entry(group, .Triangle, pipeline, true, material = ass.get_default_material(color))
 
-    entry.positions = asset.push_vertices(&group.positions, len(vertices))
+    entry.positions = ass.push_vertices(&group.positions, len(vertices))
     positions := entry.positions.memory
     for vertex, index in vertices {
         positions[index] = {vertex.x, vertex.y, 0}
     }
 
-    entry.indices = asset.push_vertices(&group.indices, 3*(len(vertices) - 1))
+    entry.indices = ass.push_vertices(&group.indices, 3*(len(vertices) - 1))
     indices := entry.indices.memory
     for i in 0..<len(vertices)-2 {
         indices[3*i]     = 0;
@@ -439,20 +439,20 @@ push_circle :: proc(
 
 push_mesh :: proc(
     group:       ^Render_Group,
-    mesh:        ^asset.Mesh,
+    mesh:        ^ass.Mesh,
     pipeline:    Shader_Pipeline_ID,
     color:       [4]f32 = {1, 1, 1, 1},
     translation: [3]f32 = 0,
     rotation:    quaternion128 = 1,
     scale:       [3]f32 = 1,
-    animator:    ^asset.Animator = nil,
+    animator:    ^ass.Animator = nil,
     outline:     bool = false,
 ) {
     for primitive in mesh.primitives {
-        material: asset.Material
-        primitive_material := asset.get_material(group.asset_manager, primitive.material)
+        material: ass.Material
+        primitive_material := ass.get_material(group.asset_manager, primitive.material)
         if primitive_material == nil {
-            material = asset.get_default_material()
+            material = ass.get_default_material()
         }
         else {
             material = primitive_material^
@@ -466,18 +466,18 @@ push_mesh :: proc(
             material = material,
         )
 
-        entry.positions = asset.static_vertices(len(primitive.positions), primitive.position_offset, asset.Vertex_Position)
+        entry.positions = ass.static_vertices(len(primitive.positions), primitive.position_offset, ass.Vertex_Position)
         if len(primitive.indices) > 0 {
-            entry.indices = asset.static_vertices(len(primitive.indices), primitive.index_offset, u32)
+            entry.indices = ass.static_vertices(len(primitive.indices), primitive.index_offset, u32)
         }
         if len(primitive.attributes) > 0 {
-            entry.attributes = asset.static_vertices(len(primitive.attributes), primitive.attribute_offset, asset.Vertex_Attributes)
+            entry.attributes = ass.static_vertices(len(primitive.attributes), primitive.attribute_offset, ass.Vertex_Attributes)
         }
         if len(primitive.joints) > 0 {
             if animator != nil {
-                entry.pose = asset.push_vertices(&group.poses, len(animator.transform))
+                entry.pose = ass.push_vertices(&group.poses, len(animator.transform))
                 copy(entry.pose.memory, animator.transform)
-                entry.joints = asset.static_vertices(len(primitive.joints), primitive.joint_offset, asset.Vertex_Joint)
+                entry.joints = ass.static_vertices(len(primitive.joints), primitive.joint_offset, ass.Vertex_Joint)
             }
         }
     }
@@ -488,12 +488,12 @@ push_text :: proc(
     text: string,
     pen_x: f32, pen_y: f32,
     points: f32,
-    font: ^asset.Font,
+    font: ^ass.Font,
     color: [4]f32 = {1, 1, 1, 1},
 ) {
     pen: [2]f32 = {pen_x, pen_y}
 
-    size := points * (asset.DPI / 72.0) / font.units_per_em
+    size := points * (ass.DPI / 72.0) / font.units_per_em
     for i in 0..<len(text) {
         char := text[i]
 
@@ -513,7 +513,7 @@ push_text :: proc(
         glyph := &font.glyphs[index]
 
         offset := u32(group.text_vertices.count)
-        text_vertices := asset.push_vertices(&group.text_vertices, 1)
+        text_vertices := ass.push_vertices(&group.text_vertices, 1)
         text_vertices.memory[0] = {
             pen = pen,
             size = size,
@@ -532,18 +532,18 @@ send_render_text_commands :: proc(group: ^Render_Group) {
             if len(glyph.instances) > 0 {
                 glyph.instances_offset = group.text_offsets.count
 
-                instances := asset.push_vertices(&group.text_offsets, len(glyph.instances))
+                instances := ass.push_vertices(&group.text_offsets, len(glyph.instances))
                 copy(instances.memory, glyph.instances[:])
 
-                positions := asset.static_vertices(glyph.n_positions, glyph.positions_offset, asset.Vertex_Position)
+                positions := ass.static_vertices(glyph.n_positions, glyph.positions_offset, ass.Vertex_Position)
 
                 winding_number_pass := add_entry(group, .Triangle, .Winding_Number, false)
                 winding_number_pass.positions = positions
                 winding_number_pass.instances = instances
-                winding_number_pass.indices = asset.static_vertices(glyph.n_triangle_fan_indices, glyph.triangle_fan_offset, u32)
+                winding_number_pass.indices = ass.static_vertices(glyph.n_triangle_fan_indices, glyph.triangle_fan_offset, u32)
 
                 entry_cover := add_entry(group, .Triangle_Strip, .Text_Cover, true)
-                entry_cover.positions = asset.push_vertices(&group.positions, 4)
+                entry_cover.positions = ass.push_vertices(&group.positions, 4)
                 entry_cover.instances = instances
                 entry_cover_vertices := &entry_cover.positions.memory
 
@@ -558,35 +558,35 @@ send_render_text_commands :: proc(group: ^Render_Group) {
                     bezier_triangles_pass := add_entry(group, .Triangle, .Text_Stencil, false)
                     bezier_triangles_pass.positions = positions
                     bezier_triangles_pass.instances = instances
-                    bezier_triangles_pass.indices = asset.static_vertices(
+                    bezier_triangles_pass.indices = ass.static_vertices(
                         glyph.n_interior_bezier_indices + glyph.n_exterior_bezier_indices, glyph.interior_bezier_offset, u32)
 
                     if glyph.n_interior_bezier_indices > 0 {
                         bezier_interior_stencil_pass := add_entry(group, .Triangle, .Text_Bezier_Interior_Stencil, false)
                         bezier_interior_stencil_pass.positions = positions
                         bezier_interior_stencil_pass.instances = instances
-                        bezier_interior_stencil_pass.indices = asset.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
+                        bezier_interior_stencil_pass.indices = ass.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
                     }
 
                     if glyph.n_exterior_bezier_indices > 0 {
                         bezier_exterior_stencil_pass := add_entry(group, .Triangle, .Text_Bezier_Exterior_Stencil, false)
                         bezier_exterior_stencil_pass.positions = positions
                         bezier_exterior_stencil_pass.instances = instances
-                        bezier_exterior_stencil_pass.indices = asset.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
+                        bezier_exterior_stencil_pass.indices = ass.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
                     }
 
                     if glyph.n_interior_bezier_indices > 0 {
                         bezier_interior_color_pass := add_entry(group, .Triangle, .Text_Bezier_Interior_Color, false)
                         bezier_interior_color_pass.positions = positions
                         bezier_interior_color_pass.instances = instances
-                        bezier_interior_color_pass.indices = asset.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
+                        bezier_interior_color_pass.indices = ass.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
                     }
 
                     if glyph.n_exterior_bezier_indices > 0 {
                         bezier_exterior_color_pass := add_entry(group, .Triangle, .Text_Bezier_Exterior_Color, false)
                         bezier_exterior_color_pass.positions = positions
                         bezier_exterior_color_pass.instances = instances
-                        bezier_exterior_color_pass.indices = asset.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
+                        bezier_exterior_color_pass.indices = ass.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
                     }
                 }
 
@@ -603,7 +603,7 @@ send_render_text_commands :: proc(group: ^Render_Group) {
 push_sky :: proc(group: ^Render_Group) {
     entry := add_entry(group, .Triangle, .Sky, dynamic_buffer = true, key = .Background)
 
-    entry.positions = asset.push_vertices(&group.positions, 8)
+    entry.positions = ass.push_vertices(&group.positions, 8)
     vertices := entry.positions.memory
     vertices[0] = {-1.0, -1.0, -1.0}
     vertices[1] = { 1.0, -1.0, -1.0}
@@ -614,7 +614,7 @@ push_sky :: proc(group: ^Render_Group) {
     vertices[6] = {-1.0,  1.0,  1.0}
     vertices[7] = { 1.0,  1.0,  1.0}
 
-    entry.indices = asset.push_vertices(&group.indices, 36)
+    entry.indices = ass.push_vertices(&group.indices, 36)
     indices := entry.indices.memory
     indices[0] = 0;  indices[1] = 1;  indices[2] = 2
     indices[3] = 1;  indices[4] = 2;  indices[5] = 3

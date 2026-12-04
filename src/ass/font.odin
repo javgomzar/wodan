@@ -2,7 +2,6 @@ package ass
 
 import "core:os"
 import "core:log"
-import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -35,15 +34,15 @@ Glyph :: struct {
     contours:                  []Glyph_Contour,
     children:                  []Glyph_Composite_Record,
     n_positions:               int,
-    positions_offset:          int `serialize:"false`,
+    positions_offset:          int `serialize:"false"`,
     n_triangle_fan_indices:    int,
-    triangle_fan_offset:       int `serialize:"false`,
+    triangle_fan_offset:       int `serialize:"false"`,
     n_interior_bezier_indices: int,
-    interior_bezier_offset:    int `serialize:"false`,
+    interior_bezier_offset:    int `serialize:"false"`,
     n_exterior_bezier_indices: int,
-    exterior_bezier_offset:    int `serialize:"false`,
-    instances_offset:          int `serialize:"false`,
-    instances:                 [dynamic]u32 `serialize:"false`,
+    exterior_bezier_offset:    int `serialize:"false"`,
+    instances_offset:          int `serialize:"false"`,
+    instances:                 [dynamic]u32 `serialize:"false"`,
 }
 
 Font :: struct {
@@ -60,41 +59,16 @@ Font :: struct {
 
 fonts_path :: "file/asset/font"
 
-add_font :: proc(manager: ^Manager, name: string) {
-    if name in manager.fonts {
-        log.warn("Font `", name, "` already exists in asset manager. Skipping load.", sep="")
-        return
-    }
-
-    font: Font
-    ttf_file := fmt.tprintf("%s/%s.ttf", fonts_path, name)
-    if os.exists(ttf_file) {
-        data, ok := os.read_entire_file(ttf_file, context.allocator)
-        defer delete(data)
-
-        font = import_ttf(ttf_file, manager.language)
-    }
-    else {
-        log.error("Font `", name, "` wasn't found. Skipping load.", sep="")
-        return
-    }
+load_font :: proc(font: ^Font, language: Language, path: string) {
+    font^ = import_ttf(path, language)
 
     for &glyph, index in font.glyphs {
         font.code_to_index[glyph.code] = i32(index)
         font.glyph_id_to_index[glyph.id] = i32(index)
     }
-
-    manager.fonts[strings.clone(name)] = font
 }
 
-release_font :: proc(manager: ^Manager, name: string) {
-    if name not_in manager.fonts {
-        log.error("Bad font release. Font", name, "doesn't exist.")
-        return
-    }
-    key, font := delete_key(&manager.fonts, name)
-    delete(key)
-    delete(font.name)
+release_font :: proc(font: ^Font) {
     for glyph in font.glyphs {
         for contour in glyph.contours {
             delete(contour.points)

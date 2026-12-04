@@ -5,7 +5,7 @@ import "core:dynlib"
 import "core:time"
 import "core:io"
 import "core:log"
-import "../asset"
+import "../ass"
 import "../common"
 
 
@@ -14,7 +14,7 @@ Game_Memory :: struct {
     ui_context:     UI_Context,
     renderer:       Renderer_Context,
     render_group:   Render_Group,
-    asset_manager:  asset.Manager,
+    asset_manager:  ass.Manager,
     entity_manager: Entity_Manager,
     code:           Game_Code,
     time_records:   [common.Time_Record_ID]common.Time_Record,
