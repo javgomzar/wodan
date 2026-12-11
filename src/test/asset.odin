@@ -297,7 +297,6 @@ test_serialization_mesh :: proc(t: ^testing.T) {
 @(test)
 test_serialization_skeleton :: proc(t: ^testing.T) {
     skeleton := ass.Skeleton{
-        id = 1,
         root_joint = 0,
         joints = {
             {
@@ -480,4 +479,9 @@ test_serialize_font :: proc(t: ^testing.T) {
 
     delete(font.code_to_index)
     delete(font.glyph_id_to_index)
+}
+
+@(test)
+test_load_graphic :: proc(t: ^testing.T) {
+    graphic := ass.load_graphic("file/asset/system/arrow.svg")
 }

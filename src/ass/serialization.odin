@@ -151,7 +151,7 @@ get_serialized_size :: proc(value: any) -> (size: int) {
                 case ^runtime.Type_Info_Boolean, ^runtime.Type_Info_Integer, ^runtime.Type_Info_Float,
                      ^runtime.Type_Info_Complex, ^runtime.Type_Info_Quaternion, ^runtime.Type_Info_Array:
                     size += reflect.length(value) * info.elem_size
-                case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Slice, ^runtime.Type_Info_String:
+                case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Slice, ^runtime.Type_Info_String, ^runtime.Type_Info_Union:
                     it: int
                     for elem, index in reflect.iterate_array(value, &it) {
                         size += get_serialized_size(elem)
@@ -345,7 +345,7 @@ serialize :: proc(memory: []byte, value: any) -> (size: int) {
                     size += raw_slice.len * info.elem_size
                     copy(block, slice.bytes_from_ptr(raw_slice.data, raw_slice.len * info.elem_size))
                 
-                case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Slice:
+                case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Slice, ^runtime.Type_Info_String, ^runtime.Type_Info_Union:
                     it: int
                     for element, index in reflect.iterate_array(value, &it) {
                         element_size := serialize(block, element)
@@ -460,7 +460,7 @@ deserialize :: proc(memory: []byte, value: any, arena: ^mem.Arena) -> (size: int
                     copy(slice.bytes_from_ptr(raw_slice.data, elements_size), block)
                     size += elements_size
 
-                case ^runtime.Type_Info_Struct:
+                case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Slice, ^runtime.Type_Info_String, ^runtime.Type_Info_Union:
                     for element, index in reflect.iterate_array(value, &it) {
                         element_size := deserialize(block, element, arena)
                         size += element_size

@@ -492,7 +492,12 @@ UI_Slider :: proc(name: string, color: [4]f32, width: f32 = 128, height: f32 = 1
 
 UI_Animator :: proc(name: string, entity: ^Entity) {
     animator := &entity.animator
-    animation := animator.animation.data.(ass.Animation)
+    animation: ass.Animation
+    id: ass.ID
+    if animator.animation != nil {
+        animation = animator.animation.data.(ass.Animation)
+        id = animator.animation.id
+    }
 
     checkbox_name := fmt.tprintf("%s.checkbox", name)
     checkbox := UI_Checkbox(checkbox_name)
@@ -500,7 +505,7 @@ UI_Animator :: proc(name: string, entity: ^Entity) {
 
     first_row_name := fmt.tprintf("%s.first_row", name)
     animation_name := fmt.tprintf("%s.animation", name)
-    first_row := UI_Row(first_row_name, checkbox, UI_Text(animation_name, string(animator.animation.id[:])), alignments = {.Min, .Center})
+    first_row := UI_Row(first_row_name, checkbox, UI_Text(animation_name, ass.str_id(&id)), alignments = {.Min, .Center})
 
     debug_name := fmt.tprintf("%s.debug", name)
     debug_checkbox := UI_Checkbox(debug_name)

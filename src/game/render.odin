@@ -390,7 +390,8 @@ push_rect :: proc(
     color: [4]f32 = {1, 1, 1, 1},
     key: Sort_Key = .UI,
 ) {
-    texture := ass.get_asset(group.asset_manager, texture_id, ass.Texture)
+    texture: ^ass.Texture = nil
+    if texture_id != {} do texture = ass.get_asset(group.asset_manager, texture_id, ass.Texture)
     pipeline: Shader_Pipeline_ID = texture != nil ? .Screen_Texture : .Screen_Triangle
     entry := add_entry(group,
         topology = .Triangle_Strip,

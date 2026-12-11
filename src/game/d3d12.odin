@@ -566,28 +566,32 @@ initialize_renderer :: proc(
     defer delete(static_indices)
 
     // Asset related vertex buffers: meshes and fonts
+    catalog := cast([^]ass.Asset_Pack)&asset_manager.catalog
+    pack_count :: size_of(ass.Catalog)/size_of(ass.Asset_Pack)
+    for i in 0..<pack_count {
+        pack := &catalog[i]
+        for asset in pack.assets {
+
+        }
+    }
     for name, asset in asset_manager.registry {
         #partial switch &variant in asset.data {
             case ass.Mesh:
                 for &primitive in variant.primitives {
                     primitive.position_offset = len(static_positions)
                     append(&static_positions, ..primitive.positions)
-                    delete(primitive.positions)
 
                     if len(primitive.attributes) > 0 {
                         primitive.attribute_offset = len(static_attributes)
                         append(&static_attributes, ..primitive.attributes)
-                        delete(primitive.attributes)
                     }
                     if len(primitive.indices) > 0 {
                         primitive.index_offset = len(static_indices)
                         append(&static_indices, ..primitive.indices)
-                        delete(primitive.indices)
                     }
                     if len(primitive.joints) > 0 {
                         primitive.joint_offset = len(static_joints)
                         append(&static_joints, ..primitive.joints)
-                        delete(primitive.joints)
                     }
                 }
             case ass.Texture:

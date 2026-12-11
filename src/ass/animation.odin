@@ -24,11 +24,9 @@ Joint :: struct {
 }
 
 Skeleton :: struct {
-    id:               ID,
     root_joint:       Joint_ID,
     joints:           []Joint,
     global_transform: matrix[4, 4]f32,
-    link:             ^Skeleton,
 }
 
 Animation_Target :: enum {
@@ -106,6 +104,7 @@ start_animator :: proc(
 }
 
 update_animator :: proc(animator: ^Animator, dt: f32) {
+    if (animator.animation == nil) do return
     animation := &animator.animation.data.(Animation)
     if animator.active {
         animator.time += dt

@@ -13,9 +13,10 @@ initialize_game_state :: proc(memory: ^Game_Memory) {
     asset_manager := &memory.asset_manager
     ass.initialize_manager(asset_manager)
     registry := &asset_manager.registry
+    catalog := &asset_manager.catalog
     
     // Add assets here
-    ass.add_asset_pack("file/asset/animation", force_process = true)
+    catalog.animation = ass.add_asset_pack(registry, "file/asset/animation", force_process = true)
     
     end := common.get_wall_clock()
     log.info("Loaded assets in", 1000.0*common.get_seconds_elapsed(start, end), "milliseconds")
@@ -49,7 +50,7 @@ update_game_state :: proc(memory: ^Game_Memory) {
     // Testing & debugging
     when ODIN_DEBUG {
         if memory.debug {
-            grid_mesh := ass.get_asset(asset_manager, ass.ass_id("grid"), ass.Mesh)
+            grid_mesh := ass.get_asset(asset_manager, ass.ass_id("Grid"), ass.Mesh)
             push_mesh(
                 render_group,
                 grid_mesh,

@@ -13,12 +13,16 @@ import stbi "vendor:stb/image"
 import "../common"
 
 
-ASSET_ID_LENGTH :: 16
+ASSET_ID_LENGTH :: 32
 ID :: distinct [ASSET_ID_LENGTH]byte
 
 ass_id :: proc(str: string) -> (result: ID) {
     copy(result[:], str)
     return
+}
+
+str_id :: proc(id: ^ID) -> string {
+    return string(id[:])
 }
 
 Asset :: struct {
@@ -60,7 +64,19 @@ Asset_Pack :: struct {
     memory: []byte `serialize:"false"`,
 }
 
-add_asset_pack :: proc(path: string, force_process: bool = false) -> Asset_Pack {
+// This struct contains all asset packs. It can only contain members of type Asset_Pack
+Catalog :: struct {
+    animation: Asset_Pack,
+    system:    Asset_Pack,
+}
+
+Manager :: struct {
+    language: Language,
+    catalog: Catalog,
+    registry: map[ID]^Asset,
+}
+
+add_asset_pack :: proc(registry: ^map[ID]^Asset, path: string, force_process: bool = false) -> Asset_Pack {
     _, pack_name := os.split_path(path)
     
     process := force_process
@@ -145,7 +161,7 @@ add_asset_pack :: proc(path: string, force_process: bool = false) -> Asset_Pack 
         }
         result.assets = assets[:]
         necessary_memory: int = 0
-        add_necessary_memory_size(&necessary_memory, result.assets)
+        add_necessary_memory_size(&necessary_memory, result)
         start := common.get_wall_clock()
         write(&result, asset_file_path, necessary_memory)
         end := common.get_wall_clock()
@@ -154,18 +170,14 @@ add_asset_pack :: proc(path: string, force_process: bool = false) -> Asset_Pack 
     start := common.get_wall_clock()
     load(&result, asset_file_path)
     end := common.get_wall_clock()
+
+    for &asset in result.assets {
+        registry[asset.id] = &asset
+    }
+
     log.info(asset_file_path, "loaded in", common.get_seconds_elapsed(start, end), "seconds.")
     free_all(context.temp_allocator)
     return result
-}
-
-Manager :: struct {
-    language: Language,
-    registry: map[ID]^Asset,
-    catalog:  struct {
-        animation: Asset_Pack,
-        system:    Asset_Pack,
-    },
 }
 
 add_asset :: proc(assets: ^[dynamic]Asset, name: string, $T: typeid) -> ^T {
@@ -173,11 +185,24 @@ add_asset :: proc(assets: ^[dynamic]Asset, name: string, $T: typeid) -> ^T {
         id = ass_id(name),
         data = T{},
     })
-    return &assets[len(assets)-1].data.(T)
+    return (&assets[len(assets)-1].data.(T)) or_else nil
 }
 
-get_asset :: proc(manager: ^Manager, id: ID, $T: typeid) -> ^T {
-    return (&manager.registry[id].data.(T)) or_else nil
+get_asset :: proc(manager: ^Manager, id: ID, $T: typeid) -> ^T { 
+    if asset, id_ok := manager.registry[id]; id_ok {
+        if type, type_ok := asset.data.(T); type_ok {
+            return &asset.data.(T)
+        }
+        else {
+            log_id := id
+            log.error("Asset '", str_id(&log_id), "' is not of type ", typeid_of(T))
+        }
+    }
+    else {
+        log_id := id
+        log.error("No asset found with ID '", str_id(&log_id), "'.", sep="")
+    }
+    return nil
 }
 
 write :: proc(pack: ^Asset_Pack, path: string, necessary_memory: int) {    
@@ -227,5 +252,5 @@ load :: proc(pack: ^Asset_Pack, path: string) {
 
 initialize_manager :: proc(manager: ^Manager) {
     manager.language = .English
-    manager.catalog.system = add_asset_pack("file/asset/system", force_process = true)
+    manager.catalog.system = add_asset_pack(&manager.registry, "file/asset/system", force_process = true)
 }

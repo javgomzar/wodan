@@ -338,6 +338,7 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
             id := len(assets)
             name := fmt.tprintf("%s.skeleton_%d", asset_name, id)
             skeleton := add_asset(assets, name, Skeleton)
+            defer append(&skeletons, ass_id(name))
             n_joints := len(skin.joints)
             skeleton.joints = make([]Joint, n_joints, allocator)
 
@@ -496,17 +497,18 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
 
             // Identify skeleton
             node_to_index: map[int]Joint_ID
-            for channel in gltf_animation.channels {
+            out: for channel in gltf_animation.channels {
                 for joint_map, skeleton_index in skeleton_node_to_index {
                     if channel.target.node in joint_map {
                         animation.skeleton = skeletons[skeleton_index]
                         node_to_index = joint_map
-                        break
+                        break out
                     }
                 }
-                if animation.skeleton != 0 do break
             }
-            if animation.skeleton == 0 do log.fatal("Failed to identify target skeleton for animation", gltf_animation.name)
+            if animation.skeleton == 0 {
+                log.fatal("Failed to identify target skeleton for animation", gltf_animation.name)
+            }
 
             animation.channels = make([]Animation_Channel, len(gltf_animation.channels), allocator)
 

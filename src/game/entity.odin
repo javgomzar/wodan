@@ -49,7 +49,7 @@ initialize_entity_manager :: proc(asset_manager: ^ass.Manager, manager: ^Entity_
     male := create_entity(manager)
     male.name = "Male"
     male.tags = { .Render, .Animated }
-    // male.mesh = &asset_manager.catalog.male.assets[0]
+    male.mesh = ass.get_asset(asset_manager, ass.ass_id("Superhero_Male"), ass.Mesh)
     // animation := ass.get_animation(asset_manager, asset_manager.catalog.animation.animations[0])
     // skeleton := ass.get_skeleton(asset_manager, male.ass.skeletons[0])
     // ass.start_animator(&male.animator, skeleton, animation)
@@ -58,7 +58,7 @@ initialize_entity_manager :: proc(asset_manager: ^ass.Manager, manager: ^Entity_
     female := create_entity(manager)
     female.name = "Female"
     female.tags = { .Render, .Animated }
-    // female.asset = &asset_manager.catalog.female
+    female.mesh = ass.get_asset(asset_manager, ass.ass_id("Superhero_Female"), ass.Mesh)
     // skeleton = ass.get_skeleton(asset_manager, female.ass.skeletons[0])
     // ass.start_animator(&female.animator, skeleton, animation)
     female.position = {2, 0, 0}
