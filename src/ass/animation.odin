@@ -55,8 +55,6 @@ Animation_Channel :: struct {
 }
 
 Animation :: struct {
-    id:       ID,
-    name:     string,
     skeleton: ID,
     duration: f32,
     channels: []Animation_Channel,
@@ -70,7 +68,7 @@ Animator_Loop :: enum {
 
 Animator :: struct {
     time:      f32,
-    animation: ^Animation,
+    animation: ^Asset,
     skeleton:  ^Skeleton,
     loop:      Animator_Loop,
     indices:   []int,
@@ -79,37 +77,44 @@ Animator :: struct {
     active:    bool,
 }
 
-start_animator :: proc(animator: ^Animator, skeleton: ^Skeleton, animation: ^Animation, loop: Animator_Loop = .Repeat) {
+start_animator :: proc(
+    manager: ^Manager,
+    animator: ^Animator,
+    skeleton_id: ID,
+    animation_id: ID,
+    loop: Animator_Loop = .Repeat
+) {
     animator.time = 0
-    animator.animation = animation
-    animator.skeleton = skeleton
+    animator.animation = manager.registry[animation_id]
+    animator.skeleton = get_asset(manager, skeleton_id, Skeleton)
     animator.loop = loop
     if len(animator.indices) > 0 {
         delete(animator.indices)
     }
-    animator.indices = make([]int, len(animation.channels))
+    animator.indices = make([]int, len(animator.animation.data.(Animation).channels))
     if len(animator.poses) > 0 {
         delete(animator.poses)
     }
-    animator.poses = make([]Joint_Pose, len(skeleton.joints))
+    animator.poses = make([]Joint_Pose, len(animator.skeleton.joints))
     for &pose in animator.poses {
         pose.translation = 0
         pose.rotation = 1
         pose.scale = 1
     }
-    animator.transform = make([][16]f32, len(skeleton.joints))
+    animator.transform = make([][16]f32, len(animator.skeleton.joints))
     animator.active = true
 }
 
 update_animator :: proc(animator: ^Animator, dt: f32) {
+    animation := &animator.animation.data.(Animation)
     if animator.active {
         animator.time += dt
-        if animator.time > animator.animation.duration {
+        if animator.time > animation.duration {
             switch animator.loop {
                 case .Stop:
-                    animator.time = animator.animation.duration
+                    animator.time = animation.duration
                 case .Repeat, .Accumulate:
-                    animator.time = math.mod(animator.time, animator.animation.duration)
+                    animator.time = math.mod(animator.time, animation.duration)
             }
         }
     }
@@ -121,7 +126,7 @@ update_animator :: proc(animator: ^Animator, dt: f32) {
         pose.scale = 1
     }
     
-    for &channel, index in animator.animation.channels {
+    for &channel, index in animation.channels {
         current_index := &animator.indices[index]
         interpolation_mode := channel.interpolation
         clamp_start := animator.time <= channel.min_time

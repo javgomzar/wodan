@@ -120,7 +120,7 @@ create_ui_element :: proc(
     alignments: [2]UI_Alignment = {.Center, .Center},
     pad:        [2]f32 = {10, 10},
     text:       string = "",
-    font:       string = "DejaVuSansMono",
+    font_id:    string = "DejaVuSansMono",
     points:     f32 = 16.0,
     color:      [4]f32 = {1, 1, 1, 1},
     flags:      UI_Flags = {},
@@ -145,9 +145,9 @@ create_ui_element :: proc(
     ui_context.last = element
 
     if len(text) > 0 {
-        element.font = ass.get_font(ui_context.asset_manager, font)
+        element.font = ass.get_asset(ui_context.asset_manager, ass.ass_id(font_id), ass.Font)
         if element.font == nil {
-            log.fatal("Failed to find font '", font, "'.", sep="")
+            log.fatal("Failed to find font '", font_id, "'.", sep="")
         }
         element.text = text
         element.points = points
@@ -271,7 +271,7 @@ UI_Text :: proc(
     text:       string,
     fmt_vars:   ..any,
     alignments: [2]UI_Alignment = {.Center, .Center},
-    font:       string = "DejaVuSansMono",
+    font_id:    string = "DejaVuSansMono",
     points:     f32 = 16.0, 
     color:      [4]f32 = {1, 1, 1, 1},
     flags:      UI_Flags = {},
@@ -282,7 +282,7 @@ UI_Text :: proc(
         name, 
         {{.Text, 0}, {.Text, 0}},
         alignments = alignments,
-        font = font,
+        font_id = font_id,
         text = fmt.tprintf(text, ..fmt_vars),
         points = points,
         color = color,
@@ -492,7 +492,7 @@ UI_Slider :: proc(name: string, color: [4]f32, width: f32 = 128, height: f32 = 1
 
 UI_Animator :: proc(name: string, entity: ^Entity) {
     animator := &entity.animator
-    animation := animator.animation
+    animation := animator.animation.data.(ass.Animation)
 
     checkbox_name := fmt.tprintf("%s.checkbox", name)
     checkbox := UI_Checkbox(checkbox_name)
@@ -500,7 +500,7 @@ UI_Animator :: proc(name: string, entity: ^Entity) {
 
     first_row_name := fmt.tprintf("%s.first_row", name)
     animation_name := fmt.tprintf("%s.animation", name)
-    first_row := UI_Row(first_row_name, checkbox, UI_Text(animation_name, animation.name), alignments = {.Min, .Center})
+    first_row := UI_Row(first_row_name, checkbox, UI_Text(animation_name, string(animator.animation.id[:])), alignments = {.Min, .Center})
 
     debug_name := fmt.tprintf("%s.debug", name)
     debug_checkbox := UI_Checkbox(debug_name)
@@ -680,12 +680,12 @@ update_ui :: proc(memory: ^Game_Memory) {
         }
 
         if .Dropdown in element.draw_flags {
-            push_rect(
-                render_group,
-                position.x, position.y,
-                element.sizes.x.value, element.sizes.y.value,
-                ui_context.asset_manager.catalog.system.textures[1]
-            )
+            // push_rect(
+            //     render_group,
+            //     position.x, position.y,
+            //     element.sizes.x.value, element.sizes.y.value,
+            //     ui_context.asset_manager.catalog.system.textures[1]
+            // )
         }
 
         element, element.next = element.next, nil

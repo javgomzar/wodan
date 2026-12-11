@@ -1,18 +1,28 @@
 package ass
 
 import "core:os"
+import "core:fmt"
+import "core:mem"
+import vmem "core:mem/virtual"
 import "core:log"
 import "core:time"
 import "core:slice"
+import "core:strings"
 import "core:container/pool"
 import stbi "vendor:stb/image"
+import "../common"
 
 
-ID :: distinct u32
+ASSET_ID_LENGTH :: 16
+ID :: distinct [ASSET_ID_LENGTH]byte
+
+ass_id :: proc(str: string) -> (result: ID) {
+    copy(result[:], str)
+    return
+}
 
 Asset :: struct {
     id: ID,
-    name: string,
     data: union {
         Material,
         Mesh,
@@ -22,12 +32,20 @@ Asset :: struct {
         Font,
         Graphic,
     },
-    link: ^Asset,
+}
+
+valid_formats := []string{
+    "glb",
+    "jpg",
+    "jpeg",
+    "png",
+    "svg",
+    "ttf"
 }
 
 File_Header :: struct {
-    magic_number: u32,
-    asset_count:  u32,
+    magic_number:     u32,
+    necessary_memory: u64,
 }
 
 read_file_header :: proc(memory: []byte) -> (result: File_Header, ok: bool) {
@@ -38,71 +56,44 @@ read_file_header :: proc(memory: []byte) -> (result: File_Header, ok: bool) {
 }
 
 Asset_Pack :: struct {
-    path:         string,
-    assets:       []ID,
+    assets: []Asset,
+    memory: []byte `serialize:"false"`,
 }
 
-Catalog :: struct {
-    system:    Asset_Pack,
-    male:      Asset_Pack,
-    female:    Asset_Pack,
-    animation: Asset_Pack,
-}
-
-Manager :: struct {
-    next_id:  ID,
-    language: Language,
-    catalog:  Catalog,
-    pool:     pool.Pool(Asset),
-    assets:   map[ID]^Asset,
-}
-
-create_id :: proc(manager: ^Manager) -> ID {
-    defer manager.next_id += 1
-    return manager.next_id
-}
-
-add_asset :: proc(manager: ^Manager) -> ^Asset {
-    asset, error := pool.get(&manager.pool)
-    if error != nil do log.fatal("Failed to allocate new asset.")
-    asset.id = create_id(manager)
-    manager.assets[asset.id] = asset
-    return asset
-}
-
-add_asset_by_type :: proc(manager: ^Manager, $T: typeid) -> ^T {
-    asset := add_asset(manager)
-    asset.data = T{}
-    return &asset.data.(T)
-}
-
-get_asset :: proc(manager: ^Manager, id: ID) -> ^Asset {
-    if asset, ok := manager.assets[id]; ok {
-        return asset
-    }
-    return nil
-}
-
-get_asset_by_type :: proc(manager: ^Manager, id: ID, $T: typeid) -> ^T {
-    asset := get_asset(manager, id)
-    return &asset.data.(T)
-}
-
-add_asset_pack :: proc(manager: ^Manager, pack: ^Asset_Pack, path: string, files: ..string, force_process: bool = false) {
-    pack.path = path
+add_asset_pack :: proc(path: string, force_process: bool = false) -> Asset_Pack {
+    _, pack_name := os.split_path(path)
+    
     process := force_process
-    if os.exists(path) {
-        file_info, error := os.stat(path, context.temp_allocator)
+    files := make([dynamic]struct {path: string, modification_time: time.Time})
+    defer {
+        for file in files {
+            delete(file.path)
+        }
+        delete(files)
+    }
+    
+    entries, err := os.read_all_directory_by_path(path, context.temp_allocator)
+    if err != nil {
+        log.error("Failed to load contents of directory ", path, ".", sep="")
+        return {}
+    }
+    for entry in entries {
+        if entry.type == .Regular {
+            filename, extension := os.split_filename(entry.name)
+            if slice.contains(valid_formats, extension) {
+                append(&files, {strings.clone(entry.fullpath), entry.modification_time})
+            }
+        }
+    }
+
+    asset_file_path := fmt.tprintf("%s/%s.ass", path, pack_name)
+    if os.exists(asset_file_path) {
+        file_info, error := os.stat(asset_file_path, context.temp_allocator)
         
         for import_file in files {
-            if !os.exists(import_file) {
-                log.error("Failed to add file ", import_file, " to asset ", path, ": File doesn't exist.", sep = "")
-                continue
-            }
-            import_file_info, error := os.stat(path, context.temp_allocator)
-            
-            if time.diff(file_info.modification_time, import_file_info.modification_time) > 0 {
+            if time.diff(file_info.modification_time, import_file.modification_time) > 0 {
                 process = true
+                break
             }
         }
     }
@@ -110,156 +101,131 @@ add_asset_pack :: proc(manager: ^Manager, pack: ^Asset_Pack, path: string, files
         process = true
     }
 
+    result: Asset_Pack
     if process {
-        ids := make([dynamic]ID, context.temp_allocator)
+        arena: vmem.Arena
+        error := vmem.arena_init_growing(&arena)
+        if error != nil {
+            log.fatal("Failed to initialize growing arena for asset serialization.")
+        }
+        allocator := vmem.arena_allocator(&arena)
+        defer vmem.arena_destroy(&arena)
 
-        for import_file in files {
-            _, ext := os.split_filename(import_file)
+        assets := make([dynamic]Asset, context.allocator)
+        defer delete(assets)
+        for source_file in files {
+            dir, filename := os.split_path(source_file.path)
+            name, ext := os.split_filename(filename)
             switch ext {
                 case "glb":
-                    import_glb_asset(manager, import_file, &ids)
+                    import_glb_asset(&assets, source_file.path, allocator)
                 case "jpeg", "png":
-                    texture := add_asset_by_type(manager, Texture)
-                    pixels := stbi.load(cstring(raw_data(import_file)), &texture.width, &texture.height, &texture.channels, 0)
-                    texture.pixels = make([]byte, texture.width * texture.height * texture.channels)
+                    texture := add_asset(&assets, name, Texture)
+                    cstr := strings.clone_to_cstring(source_file.path, context.temp_allocator)
+                    pixels := stbi.load(cstr, &texture.width, &texture.height, &texture.channels, 0)
+                    texture.pixels = make([]byte, texture.width * texture.height * texture.channels, allocator)
                     copy(texture.pixels, pixels[:len(texture.pixels)])
                     stbi.image_free(pixels)
-                    append(&ids, texture.id)
                 case "svg":
-                    graphic := add_asset_by_type(manager, Graphic)
-                case "ttf":
-                    font := add_asset_by_type(manager, Font)
+                    graphic := add_asset(&assets, name, Graphic)
 
+                case "ttf":
+                    font := add_asset(&assets, name, Font)
+                    font^ = import_ttf(source_file.path, .English, allocator)
+
+                    for &glyph, index in font.glyphs {
+                        font.code_to_index[glyph.code] = i32(index)
+                        font.glyph_id_to_index[glyph.id] = i32(index)
+                    }
                 case "wav":
-                    log.error("Asset_Pack file loading with extension", ext, "hasn't been implemented yet")
+                    log.error("Asset file importing with extension '.", ext, "' hasn't been implemented yet.", sep="")
                 case:
                     log.fatal("Invalid format '.", ext, "' for asset file.", sep = "")
             }
         }
-
-        pack.assets = make([]ID, len(ids))
-        write(manager, pack)
+        result.assets = assets[:]
+        necessary_memory: int = 0
+        add_necessary_memory_size(&necessary_memory, result.assets)
+        start := common.get_wall_clock()
+        write(&result, asset_file_path, necessary_memory)
+        end := common.get_wall_clock()
+        log.info(asset_file_path, "written in", common.get_seconds_elapsed(start, end), "seconds.")
     }
-    else {
-        load(manager, pack, path)
-    }
+    start := common.get_wall_clock()
+    load(&result, asset_file_path)
+    end := common.get_wall_clock()
+    log.info(asset_file_path, "loaded in", common.get_seconds_elapsed(start, end), "seconds.")
+    free_all(context.temp_allocator)
+    return result
 }
 
-write :: proc(manager: ^Manager, pack: ^Asset_Pack) {
-    total_size := size_of(File_Header)
-    asset_count := u32(0)
+Manager :: struct {
+    language: Language,
+    registry: map[ID]^Asset,
+    catalog:  struct {
+        animation: Asset_Pack,
+        system:    Asset_Pack,
+    },
+}
 
-    for id in pack.assets {
-        asset := get_asset(manager, id)
-        if asset == nil {
-            log.error("Failed to find asset with ID ", id, " when writing asset pack ", pack.path, ".", sep="")
-            continue
-        }
-        total_size += get_serialized_size(asset^)
-        asset_count += 1
-    }
+add_asset :: proc(assets: ^[dynamic]Asset, name: string, $T: typeid) -> ^T {
+    append(assets, Asset{
+        id = ass_id(name),
+        data = T{},
+    })
+    return &assets[len(assets)-1].data.(T)
+}
 
-    if asset_count > 0 {
+get_asset :: proc(manager: ^Manager, id: ID, $T: typeid) -> ^T {
+    return (&manager.registry[id].data.(T)) or_else nil
+}
+
+write :: proc(pack: ^Asset_Pack, path: string, necessary_memory: int) {    
+    total_size := size_of(File_Header) + get_serialized_size(pack^)
+    if len(pack.assets) > 0 {
         memory, error := make([]byte, total_size, context.allocator)
-        if error != nil do log.fatal("Failed to allocate arena for asset processing")
+        if error != nil do log.fatal("Failed to allocate memory for asset processing")
         defer delete(memory)
     
         block := memory
         dump_to_memory(block, File_Header{
             magic_number = 0xffaaaacc,
-            asset_count = asset_count,
+            necessary_memory = u64(necessary_memory),
         })
         block = block[size_of(File_Header):]
     
-        for id in pack.assets {
-            asset := get_asset(manager, id)
-            if asset == nil {
-                log.error("Failed to find asset with ID ", id, " when writing asset ", pack.path, ".", sep="")
-                continue
-            }
-            size := serialize(block, asset^)
-            block = block[size:]
-        }
+        serialize(block, pack^)
     
-        write_error := os.write_entire_file(pack.path, memory)
-        if write_error != nil do log.fatal("Failed to write asset file", pack.path)
-        else                  do log.info("Asset_Pack", pack.path, "was successfully written")
+        write_error := os.write_entire_file(path, memory)
+        if write_error != nil do log.fatal("Failed to write asset file", path)
     }
-    else {
-        log.error("Skipping writing for empty asset pack ", pack.path, ".", sep="")
-    }
+    else do log.error("Skipping writing for empty asset pack ", path, ".", sep="")
 }
 
-load :: proc(manager: ^Manager, pack: ^Asset_Pack, path: string) {
+load :: proc(pack: ^Asset_Pack, path: string) {
     data, error := os.read_entire_file(path, context.allocator)
     defer delete(data)
     if error != nil {
-        log.error("Failed to read asset file", path)
+        log.error("Failed to read asset file ", path, ".", sep="")
         return
     }
 
     header, ok := read_file_header(data)
     if !ok {
-        log.error("Asset pack file at ", path, " is corrupt. Skipping load.")
+        log.error("Asset pack file at", path, "is corrupt. Skipping load.")
         return
     }
     block := data[size_of(File_Header):]
 
-    assets := make([]ID, header.asset_count)
-    for &id in pack.assets {
-        asset := add_asset(manager,)
-        size := deserialize(block, asset^)
-        block = block[size:]
-    }
+    memory := make_aligned([]byte, header.necessary_memory, 64, context.allocator)
+    arena: mem.Arena
+    mem.arena_init(&arena, memory)
 
-    log.info("Loaded asset pack", path)
-}
-
-release :: proc(manager: ^Manager, pack: ^Asset_Pack) {
-    for id in pack.assets {
-        asset := get_asset(manager, id)
-        switch &variant in asset.data {
-            case Font:
-                release_font(&variant)
-            case Material:
-                delete(variant.name)
-            case Mesh:
-                release_mesh(&variant)
-            case Texture:
-                delete(variant.pixels)
-            case Skeleton:
-                for joint in variant.joints {
-                    delete(joint.name)
-                }
-                delete(variant.joints)
-            case Animation:
-                for channel in variant.channels {
-                    delete(channel.input)
-                    delete(channel.output)
-                }
-                delete(variant.channels)
-            case Graphic:
-                log.fatal("Not implemented")
-        }
-    }
+    deserialize(block, pack^, &arena)
+    assert(u64(arena.offset) == header.necessary_memory)
 }
 
 initialize_manager :: proc(manager: ^Manager) {
     manager.language = .English
-
-    error_pool := pool.init(&manager.pool, "link")
-    if error_pool != nil {
-        log.fatal("Failed to initialize asset memory pool.")
-    }
-    manager.next_id = 1
-
-    add_asset_pack(manager, &manager.catalog.system, "file/asset/system/system.ass",
-        "file/asset/system/DejaVuSansMono.ttf",
-        "file/asset/system/DejaVuSans.ttf",
-        "file/asset/system/BlackChancery.ttf",
-        "file/asset/system/grid.glb",
-        "file/asset/system/empty.png",
-        "file/asset/system/arrow.svg",
-        force_process = true
-    )
+    manager.catalog.system = add_asset_pack("file/asset/system", force_process = true)
 }

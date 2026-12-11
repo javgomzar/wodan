@@ -1,7 +1,9 @@
 package ass
 
 import "core:os"
+import "core:fmt"
 import "core:log"
+import "core:mem"
 import "core:slice"
 import "core:strings"
 import "core:math/linalg"
@@ -216,16 +218,11 @@ parse_gltf_json :: proc(memory: []byte) -> GLTF_Asset {
     return gltf_asset
 }
 
-import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
-    path := path
-    arena: vmem.Arena
-    error := vmem.arena_init_growing(&arena)
-    if error != nil do log.fatal("Failed to initialize memory arena for GLB asset", path)
-    defer vmem.arena_destroy(&arena)
-    allocator := vmem.arena_allocator(&arena)
-
-    data, os_error := os.read_entire_file(path, allocator)
+import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.Allocator) {
+    dir, asset_name := os.split_path(path)
+    data, os_error := os.read_entire_file(path, context.allocator)
     if os_error != nil do log.fatal("Failed to read file", path)
+    defer delete(data)
 
     pointer := data
 
@@ -261,11 +258,10 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
         for gltf_image in gltf_asset.images {
             bufferview := gltf_asset.bufferViews[gltf_image.bufferView]
             image_memory := gltf_asset.buffers[bufferview.buffer].memory[bufferview.byteOffset:]
-            texture := add_asset_by_type(manager, Texture)
-            defer {
-                append(ids, texture.id)
-                append(&textures, texture.id)
-            }
+            id := len(assets)
+            name := fmt.tprintf("%s.image_%d", asset_name, id)
+            texture := add_asset(assets, name, Texture)
+            append(&textures, ID(id))
             pixels := stbi.load_from_memory(
                 raw_data(image_memory),
                 i32(bufferview.byteLength),
@@ -275,7 +271,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                 0
             )
             pixels_size := texture.width * texture.height * texture.channels
-            texture.pixels = make([]byte, pixels_size)
+            texture.pixels = make([]byte, pixels_size, allocator)
             copy(texture.pixels, pixels[:pixels_size])
             stbi.image_free(pixels)
         }
@@ -289,12 +285,9 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
     if n_materials > 0 {
         start_materials := common.get_wall_clock()
         for gltf_material in gltf_asset.materials {
-            material := add_asset_by_type(manager, Material)
-            material.name = strings.clone(gltf_material.name)
-            defer {
-                append(ids, material.id)
-                append(&materials, material.id)
-            }
+            id := ID(len(assets))
+            material := add_asset(assets, gltf_material.name, Material)
+            append(&materials, id)
     
             base_color, ok_color := gltf_material.pbrMetallicRoughness.baseColorFactor.?
             if !ok_color do base_color = {1, 1, 1, 1}
@@ -338,25 +331,17 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
         start := common.get_wall_clock()
 
         // Keeping track of joint nodes for each skeleton
-        skeleton_node_to_index := make([]map[int]Joint_ID, n_skeletons)
-        defer {
-            for skeleton_map in skeleton_node_to_index {
-                delete(skeleton_map)
-            }
-            delete(skeleton_node_to_index)
-        }
+        skeleton_node_to_index := make([]map[int]Joint_ID, n_skeletons, context.temp_allocator)
 
         // Load skins
         for skin, skin_index in gltf_asset.skins {
-            skeleton := add_asset_by_type(manager, Skeleton)
+            id := len(assets)
+            name := fmt.tprintf("%s.skeleton_%d", asset_name, id)
+            skeleton := add_asset(assets, name, Skeleton)
             n_joints := len(skin.joints)
-            skeleton.joints = make([]Joint, n_joints)
-            defer {
-                append(&skeletons, skeleton.id);
-                append(ids, skeleton.id)
-            }
+            skeleton.joints = make([]Joint, n_joints, allocator)
 
-            skeleton_node_to_index[skin_index] = make(map[int]Joint_ID)
+            skeleton_node_to_index[skin_index] = make(map[int]Joint_ID, context.temp_allocator)
             node_to_index := &skeleton_node_to_index[skin_index]
 
             // Sort by name
@@ -366,6 +351,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                 joint_index: int
             }
             entries := make([]Joint_Entry, n_joints)
+            defer delete(entries)
             for node_index, joint_index in skin.joints {
                 gltf_joint := gltf_asset.nodes[node_index]
                 entries[joint_index] = {
@@ -383,11 +369,10 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
             for entry, joint_index in entries {
                 joint := &skeleton.joints[joint_index]
                 joint.id = Joint_ID(joint_index)
-                joint.name = strings.clone(entry.name)
+                joint.name = entry.name
                 joint.parent = -1
                 node_to_index[entry.node_index] = joint.id
             }
-            delete(entries);
             
             // Build hierarchy
             for node_index in skin.joints {
@@ -402,8 +387,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                 }
             }
 
-            root_joints := make([dynamic]int)
-            defer delete(root_joints)
+            root_joints := make([dynamic]int, context.temp_allocator)
             if root, ok := skin.skeleton.?; ok {
                 if root not_in node_to_index {
                     log.fatal("GLTF: Root joint is not in the skin joints.")
@@ -506,10 +490,9 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
 
         // Load animations
         for gltf_animation in gltf_asset.animations {
-            animation := add_asset_by_type(manager, Animation)
-            animation.name = strings.clone(gltf_animation.name)
+            id := len(assets)
+            animation := add_asset(assets, gltf_animation.name, Animation)
             animation.skeleton = 0
-            defer append(ids, animation.id)
 
             // Identify skeleton
             node_to_index: map[int]Joint_ID
@@ -525,8 +508,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
             }
             if animation.skeleton == 0 do log.fatal("Failed to identify target skeleton for animation", gltf_animation.name)
 
-            skeleton := get_asset_by_type(manager, animation.skeleton, Skeleton)
-            animation.channels = make([]Animation_Channel, len(gltf_animation.channels))
+            animation.channels = make([]Animation_Channel, len(gltf_animation.channels), allocator)
 
             for gltf_channel, channel_index in gltf_animation.channels {
                 channel := &animation.channels[channel_index]
@@ -560,7 +542,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                 input_start := input_bufferview.byteOffset
                 input_end := input_bufferview.byteOffset + input_bufferview.byteLength
                 input_bytes := gltf_asset.buffers[input_bufferview.buffer].memory[input_start:input_end]
-                channel.input = make([]f32, input_accessor.count)
+                channel.input = make([]f32, input_accessor.count, allocator)
                 input_data := cast([^]f32)raw_data(input_bytes)
                 copy(channel.input, input_data[:input_accessor.count])
                 channel.min_time = channel.input[0]
@@ -589,7 +571,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                 output_end := output_bufferview.byteOffset + output_bufferview.byteLength
                 output_bytes := gltf_asset.buffers[output_bufferview.buffer].memory[output_start:output_end]
                 output_components := get_accessor_type_components(output_accessor.type)
-                channel.output = make([]f32, output_accessor.count * output_components)
+                channel.output = make([]f32, output_accessor.count * output_components, allocator)
                 output_data := cast([^]f32)raw_data(output_bytes)
                 copy(channel.output, output_data[:output_accessor.count * output_components])                                
             }
@@ -607,10 +589,8 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
     if n_meshes > 0 {
         start := common.get_wall_clock()
         for gltf_mesh in gltf_asset.meshes {
-            mesh := add_asset_by_type(manager, Mesh)
-            mesh.name = strings.clone(gltf_mesh.name)
-            mesh.primitives = make([]Primitive, len(gltf_mesh.primitives))
-            defer append(ids, mesh.id)
+            mesh := add_asset(assets, gltf_mesh.name, Mesh)
+            mesh.primitives = make([]Primitive, len(gltf_mesh.primitives), allocator)
     
             for gltf_primitive, primitive_index in gltf_mesh.primitives {
                 primitive := &mesh.primitives[primitive_index]
@@ -637,7 +617,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                     bufferview := gltf_asset.bufferViews[accessor.bufferView]
                     pointer := raw_data(gltf_asset.buffers[bufferview.buffer].memory[bufferview.byteOffset + accessor.byteOffset:])
                     
-                    primitive.indices = make([]u32, accessor.count)
+                    primitive.indices = make([]u32, accessor.count, allocator)
                     switch accessor.componentType {
                         case .S8:  widen_to_u32(primitive.indices, cast([^]i8)pointer, accessor.count)
                         case .U8:  widen_to_u32(primitive.indices, cast([^]u8)pointer, accessor.count)
@@ -672,7 +652,7 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                     }
     
                     if key == "POSITION" {
-                        primitive.positions = make([]Vertex_Position, accessor.count)
+                        primitive.positions = make([]Vertex_Position, accessor.count, allocator)
                         for i in 0..<accessor.count {
                             vector := cast([^]f32)raw_data(pointer[i*byte_stride:])
                             primitive.positions[i] = { vector[0], vector[1], vector[2] }
@@ -680,10 +660,10 @@ import_glb_asset :: proc(manager: ^Manager, path: string, ids: ^[dynamic]ID) {
                     }
                     else {
                         if len(primitive.attributes) == 0 && (key == "NORMAL" || key == "TEXCOORD_0" || key == "COLOR_0") {
-                            primitive.attributes = make([]Vertex_Attributes, accessor.count)
+                            primitive.attributes = make([]Vertex_Attributes, accessor.count, allocator)
                         }
                         else if len(primitive.joints) == 0 && (key == "JOINTS_0" || key == "WEIGHTS_0") {
-                            primitive.joints = make([]Vertex_Joint, accessor.count)
+                            primitive.joints = make([]Vertex_Joint, accessor.count, allocator)
                         }
     
                         switch key {

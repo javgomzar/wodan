@@ -43,11 +43,16 @@ serialize_string :: proc(memory: []byte, s: string) -> (size: int) {
     return
 }
 
-deserialize_string :: proc(read: []byte) -> (result: string, size: int) {
-    length := extract_from_memory(read, u32)
+deserialize_string :: proc(read: []byte, arena: ^mem.Arena) -> (result: string, size: int) {
+    length := int(extract_from_memory(read, u32))
     block := read[size_of(u32):]
     size += size_of(u32)
-    result = strings.clone(string(block[:length]))
+    bytes, err := mem.arena_alloc_bytes(arena, length, 1)
+    if err != nil {
+        log.fatal("Failed to allocate string.")
+    }
+    copy(bytes, string(block[:length]))
+    result = string(bytes)
     size += int(length)
     return
 }
@@ -69,23 +74,23 @@ serialize_slice :: proc(memory: []byte, s: $T/[]$E) -> (size: int) {
     return
 }
 
-deserialize_slice :: proc(memory: []byte, $T: typeid/[]$E) -> (result: []E, size: int) {
+deserialize_slice :: proc(memory: []byte, $T: typeid/[]$E, allocator: mem.Allocator) -> (result: []E, size: int) {
     length := extract_from_memory(memory, u32)
     size += size_of(u32)
     block := memory[size_of(u32):]
-    result = make([]E, length)
+    result = make([]E, length, allocator)
     raw := cast([^]E)raw_data(block)
     copy(result, raw[:length])
     size += int(length) * size_of(E)
     return
 }
 
-make_raw_slice :: proc(count: int, type_info: ^runtime.Type_Info, allocator := context.allocator) -> (s: runtime.Raw_Slice) {
-	ptr, err := mem.alloc(type_info.size * count, type_info.align, allocator)
-	if err != nil { 
+make_raw_slice :: proc(count: int, type_info: ^runtime.Type_Info, arena: ^mem.Arena) -> (s: runtime.Raw_Slice) {
+	bytes, err := mem.arena_alloc_bytes(arena, count * type_info.size, type_info.align)
+	if err != nil {
         log.fatal("Failed to allocate raw slice.")
     }
-	s = runtime.Raw_Slice{ptr, count}
+	s = runtime.Raw_Slice{raw_data(bytes), count}
 	return
 }
 
@@ -347,6 +352,8 @@ serialize :: proc(memory: []byte, value: any) -> (size: int) {
                         size += element_size
                         block = block[element_size:]
                     }
+                case:
+                    log.error("Slice of invalid element type ", elem_type.id, ".", sep="")
             }
         case ^runtime.Type_Info_Array:
             block := memory
@@ -364,6 +371,8 @@ serialize :: proc(memory: []byte, value: any) -> (size: int) {
                         size += element_size
                         block = block[element_size:]
                     }
+                case:
+                    log.error("Array of invalid element type ", elem_type.id, ".", sep="")
             }
         case ^runtime.Type_Info_Union:
             tag := any{rawptr(uintptr(value.data) + info.tag_offset), info.tag_type.id}
@@ -379,7 +388,46 @@ serialize :: proc(memory: []byte, value: any) -> (size: int) {
     return
 }
 
-deserialize :: proc(memory: []byte, value: any) -> (size: int) {
+// Due to alignment, serialization depends on the state of the block of memory, so we pass the total as a pointer.
+add_necessary_memory_size :: proc(total: ^int, value: any) {
+    type_info := runtime.type_info_underlying(type_info_of(value.id))
+    #partial switch info in type_info.variant {
+        case ^runtime.Type_Info_Pointer, ^runtime.Type_Info_Multi_Pointer, ^runtime.Type_Info_Soa_Pointer,
+             ^runtime.Type_Info_Boolean, ^runtime.Type_Info_Integer, ^runtime.Type_Info_Float, ^runtime.Type_Info_Complex,
+             ^runtime.Type_Info_Quaternion, ^runtime.Type_Info_Matrix, ^runtime.Type_Info_Array:
+            return
+        case ^runtime.Type_Info_String:
+            total^ += len(value.(string))
+        case ^runtime.Type_Info_Slice:
+            raw_slice := cast(^runtime.Raw_Slice)value.data
+            elem_type := runtime.type_info_underlying(info.elem)
+            total^ = mem.align_forward_int(total^, elem_type.align)
+            total^ += raw_slice.len * info.elem_size
+            #partial switch elem_info in elem_type.variant {
+                case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Slice:
+                    it: int
+                    for element, index in reflect.iterate_array(value, &it) {
+                        add_necessary_memory_size(total, element)
+                    }
+            }
+        case ^runtime.Type_Info_Struct:
+            for field in reflect.struct_fields_zipped(type_info.id) {
+                field_name := field.name
+                if tag, ok := reflect.struct_tag_lookup(field.tag, "serialize"); ok {
+                    if (tag == "false") {
+                        continue
+                    }
+                }
+                field_value := reflect.struct_field_value(value, field)
+                add_necessary_memory_size(total, field_value)
+            }
+        case ^runtime.Type_Info_Union:
+            variant_value := reflect.get_union_variant(value)
+            add_necessary_memory_size(total, variant_value)
+    }
+}
+
+deserialize :: proc(memory: []byte, value: any, arena: ^mem.Arena) -> (size: int) {
     type_info := runtime.type_info_underlying(type_info_of(value.id))
     value := any{value.data, type_info.id}
     #partial switch info in type_info.variant {
@@ -396,28 +444,51 @@ deserialize :: proc(memory: []byte, value: any) -> (size: int) {
             copy(write, memory)
         case ^runtime.Type_Info_String:
             ptr := cast(^string)value.data
-            ptr^, size = deserialize_string(memory)
+            ptr^, size = deserialize_string(memory, arena)
         case ^runtime.Type_Info_Slice:
-            length := extract_from_memory(memory, u32)
+            length := int(extract_from_memory(memory, u32))
             size += size_of(u32)
             block := memory[size_of(u32):]
             raw_slice := cast(^runtime.Raw_Slice)value.data
-            raw_slice^ = make_raw_slice(int(length), info.elem)
-            ptr := cast([^]byte)raw_slice.data
-            for i in 0..<length {
-                element := any{data = ptr, id = info.elem.id}
-                element_size := deserialize(block, element)
-                size += element_size
-                ptr = ptr[info.elem.size:]
-                block = block[element_size:]
+            elem_type := runtime.type_info_underlying(info.elem)
+            raw_slice^ = make_raw_slice(length, elem_type, arena)
+            it: int
+            #partial switch elem_info in elem_type.variant {
+                case ^runtime.Type_Info_Boolean, ^runtime.Type_Info_Integer, ^runtime.Type_Info_Float, ^runtime.Type_Info_Complex,
+                     ^runtime.Type_Info_Quaternion, ^runtime.Type_Info_Array:
+                    elements_size := info.elem_size * length
+                    copy(slice.bytes_from_ptr(raw_slice.data, elements_size), block)
+                    size += elements_size
+
+                case ^runtime.Type_Info_Struct:
+                    for element, index in reflect.iterate_array(value, &it) {
+                        element_size := deserialize(block, element, arena)
+                        size += element_size
+                        block = block[element_size:]
+                    }
+                
+                case:
+                    log.fatal("Not implemented.")
             }
         case ^runtime.Type_Info_Array:
             it: int
+            elem_type := runtime.type_info_underlying(info.elem)
             block := memory
-            for element, index in reflect.iterate_array(value, &it) {
-                element_size := deserialize(block, element)
-                size += element_size
-                block = block[element_size:]
+            #partial switch elem_info in elem_type.variant {
+                case ^runtime.Type_Info_Boolean, ^runtime.Type_Info_Integer, ^runtime.Type_Info_Float, ^runtime.Type_Info_Complex,
+                     ^runtime.Type_Info_Quaternion:
+                    size = info.size
+                    copy(slice.bytes_from_ptr(value.data, size), block)
+                
+                case ^runtime.Type_Info_Struct:
+                    for element, index in reflect.iterate_array(value, &it) {
+                        element_size := deserialize(block, element, arena)
+                        size += element_size
+                        block = block[element_size:]
+                    }
+                
+                case:
+                    log.fatal("Not implemented.")
             }
         case ^runtime.Type_Info_Struct:
             block := memory
@@ -429,17 +500,20 @@ deserialize :: proc(memory: []byte, value: any) -> (size: int) {
                     }
                 }
                 field_value := reflect.struct_field_value(value, field)
-                field_size := deserialize(block, field_value)
+                if field_value.data == nil {
+                    log.fatal("Struct field value for field '", field_name, "' failed.", sep="")
+                }
+                field_size := deserialize(block, field_value, arena)
                 size += field_size
                 block = block[field_size:]
             }
         case ^runtime.Type_Info_Union:
             tag := any{rawptr(uintptr(value.data) + info.tag_offset), info.tag_type.id}
-            tag_size := deserialize(memory, tag)
+            tag_size := deserialize(memory, tag, arena)
             block := memory[tag_size:]
             size += tag_size
             variant_value := reflect.get_union_variant(value)
-            size += deserialize(block, variant_value)
+            size += deserialize(block, variant_value, arena)
         case:
             log.fatal("Not implemented")
     }

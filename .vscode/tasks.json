@@ -49,6 +49,7 @@
                 "-out:bin/test.exe",
                 "-build-mode:test",
                 "-debug",
+                "-define:ODIN_TEST_THREADS=1"
             ],
             "group": "build",
             "options": {

@@ -34,6 +34,65 @@ Color :: [Color_ID][4]f32 {
     .Magenta  = {1, 0, 1, 1},
 }
 
+Render_Material :: struct {
+    base_color: [4]f32,
+    metallic:   f32,
+    roughness:  f32,
+    emissive:   [3]f32,
+    specular:   f32,
+    texture: struct {
+        color:    u32,
+        normal:   u32,
+        pbr:      u32,
+        emissive: u32,
+        specular: u32,
+    },
+}
+
+default_material := Render_Material{
+    base_color = {0.5, 0.5, 0.5, 1.0},
+    metallic   = 1.0,
+    roughness  = 1.0,
+}
+
+get_default_render_material :: proc(color: [4]f32 = {0.5, 0.5, 0.5, 1.0}, texture: ^ass.Texture = nil) -> (result: Render_Material) {
+    result = default_material
+    result.base_color = color
+    if texture != nil {
+        result.texture.color = texture.gpu_index
+    }
+    return
+}
+
+get_render_material :: proc(asset_manager: ^ass.Manager, material: ^ass.Material) -> (result: Render_Material) {
+    result.base_color = material.base_color
+    result.metallic = material.metallic
+    result.roughness = material.roughness
+    result.emissive = material.emissive
+    result.specular = material.specular
+    color_texture := ass.get_asset(asset_manager, material.texture.color, ass.Texture)
+    if color_texture != nil {
+        result.texture.color = color_texture.gpu_index
+    }
+    normal_texture := ass.get_asset(asset_manager, material.texture.normal, ass.Texture)
+    if normal_texture != nil {
+        result.texture.normal = normal_texture.gpu_index
+    }
+    pbr_texture := ass.get_asset(asset_manager, material.texture.pbr, ass.Texture)
+    if pbr_texture != nil {
+        result.texture.pbr = pbr_texture.gpu_index
+    }
+    emissive_texture := ass.get_asset(asset_manager, material.texture.emissive, ass.Texture)
+    if emissive_texture != nil {
+        result.texture.emissive = emissive_texture.gpu_index
+    }
+    specular_texture := ass.get_asset(asset_manager, material.texture.specular, ass.Texture)
+    if specular_texture != nil {
+        result.texture.specular = specular_texture.gpu_index
+    }
+    return
+}
+
 Camera :: struct {
     position: linalg.Vector3f32,
     angle:    f32,
@@ -156,18 +215,18 @@ Sort_Key :: enum {
 }
 
 Render_Entry :: struct {
-    key:              Sort_Key,
-    topology:         ass.Topology,
-    pipeline:         Shader_Pipeline_ID,
-    positions:        ass.Vertex_Buffer_Entry(ass.Vertex_Position),
-    attributes:       ass.Vertex_Buffer_Entry(ass.Vertex_Attributes),
-    joints:           ass.Vertex_Buffer_Entry(ass.Vertex_Joint),
-    pose:             ass.Vertex_Buffer_Entry([16]f32),
-    indices:          ass.Vertex_Buffer_Entry(u32),
-    instances:        ass.Vertex_Buffer_Entry(u32),
-    transform:        matrix[4, 4]f32,
-    material:         ass.Material,
-    dynamic_buffer:   bool,
+    key:            Sort_Key,
+    topology:       ass.Topology,
+    pipeline:       Shader_Pipeline_ID,
+    positions:      ass.Vertex_Buffer_Entry(ass.Vertex_Position),
+    attributes:     ass.Vertex_Buffer_Entry(ass.Vertex_Attributes),
+    joints:         ass.Vertex_Buffer_Entry(ass.Vertex_Joint),
+    pose:           ass.Vertex_Buffer_Entry([16]f32),
+    indices:        ass.Vertex_Buffer_Entry(u32),
+    instances:      ass.Vertex_Buffer_Entry(u32),
+    transform:      matrix[4, 4]f32,
+    material:       Render_Material,
+    dynamic_buffer: bool,
 }
 
 Render_Group :: struct {
@@ -213,7 +272,7 @@ add_entry :: proc(
     dynamic_buffer: bool,
     key:            Sort_Key = .Meshes,
     transform:      matrix[4, 4]f32 = 1,
-    material:       ass.Material = ass.default_material,
+    material:       Render_Material = {},
 ) -> ^Render_Entry {
     input := Render_Entry{
         topology = topology,
@@ -244,7 +303,7 @@ push_segment_screen :: proc(group: ^Render_Group, start: [2]f32, end: [2]f32, co
         .Line,
         .Screen_Line,
         dynamic_buffer = true,
-        material = ass.get_default_material(color),
+        material = get_default_render_material(color),
     )
 
     entry.positions = ass.push_vertices(&group.positions, 2)
@@ -263,7 +322,7 @@ push_segment_world :: proc(
         .Line,
         .World_Line,
         dynamic_buffer = true,
-        material = ass.get_default_material(color),
+        material = get_default_render_material(color),
     )
 
     entry.positions = ass.push_vertices(&group.positions, 2)
@@ -279,7 +338,11 @@ push_debug_skeleton :: proc(group: ^Render_Group, position: [3]f32, skeleton: ^a
         .Line, 
         .Debug_Skeleton, 
         true, 
-        material = ass.get_default_material(Color[.Yellow]),
+        material = {
+            base_color = Color[.Yellow],
+            metallic   = 1.0,
+            roughness  = 1.0,
+        },
         key = .Debug,
     )
     entry.positions = ass.push_vertices(&group.positions, 2 * n_segments)
@@ -323,16 +386,17 @@ push_rect :: proc(
     group: ^Render_Group,
     left: f32, top: f32,
     width: f32, height: f32,
-    texture: ass.ID = 0,
+    texture_id: ass.ID = {},
     color: [4]f32 = {1, 1, 1, 1},
     key: Sort_Key = .UI,
 ) {
-    pipeline: Shader_Pipeline_ID = texture != 0 ? .Screen_Texture : .Screen_Triangle
+    texture := ass.get_asset(group.asset_manager, texture_id, ass.Texture)
+    pipeline: Shader_Pipeline_ID = texture != nil ? .Screen_Texture : .Screen_Triangle
     entry := add_entry(group,
         topology = .Triangle_Strip,
         pipeline = pipeline,
         dynamic_buffer = true,
-        material = ass.get_default_material(color, texture),
+        material = get_default_render_material(color, texture),
     )
 
     entry.positions = ass.push_vertices(&group.positions, 4)
@@ -360,7 +424,7 @@ push_rect_outline :: proc(
         topology = .Line_Strip,
         pipeline = .Screen_Line,
         dynamic_buffer = true,
-        material = ass.get_default_material(color),
+        material = get_default_render_material(color),
     )
 
     entry.positions = ass.push_vertices(&group.positions, 5)
@@ -383,7 +447,7 @@ push_triangle :: proc(
         topology = .Triangle,
         pipeline = .Screen_Triangle,
         dynamic_buffer = true,
-        material = ass.get_default_material(color),
+        material = get_default_render_material(color),
     )
 
     entry.positions = ass.push_vertices(&group.positions, 3)
@@ -399,7 +463,7 @@ push_triangle_fan :: proc(
     vertices: [][2]f32,
     color: [4]f32 = {1, 1, 1, 1},
 ) {
-    entry := add_entry(group, .Triangle, pipeline, true, material = ass.get_default_material(color))
+    entry := add_entry(group, .Triangle, pipeline, true, material = get_default_render_material(color))
 
     entry.positions = ass.push_vertices(&group.positions, len(vertices))
     positions := entry.positions.memory
@@ -449,13 +513,13 @@ push_mesh :: proc(
     outline:     bool = false,
 ) {
     for primitive in mesh.primitives {
-        material: ass.Material
-        primitive_material := ass.get_material(group.asset_manager, primitive.material)
+        material: Render_Material
+        primitive_material := ass.get_asset(group.asset_manager, primitive.material, ass.Material)
         if primitive_material == nil {
-            material = ass.get_default_material()
+            material = get_default_render_material(color)
         }
         else {
-            material = primitive_material^
+            material = get_render_material(group.asset_manager, primitive_material)
         }
         material.base_color *= color
         entry := add_entry(group,
@@ -526,79 +590,79 @@ push_text :: proc(
     }
 }
 
-send_render_text_commands :: proc(group: ^Render_Group) {
-    for name, &font in group.asset_manager.fonts {
-        for &glyph in font.glyphs {
-            if len(glyph.instances) > 0 {
-                glyph.instances_offset = group.text_offsets.count
+// send_render_text_commands :: proc(group: ^Render_Group) {
+//     for name, &font in group.asset_manager.fonts {
+//         for &glyph in font.glyphs {
+//             if len(glyph.instances) > 0 {
+//                 glyph.instances_offset = group.text_offsets.count
 
-                instances := ass.push_vertices(&group.text_offsets, len(glyph.instances))
-                copy(instances.memory, glyph.instances[:])
+//                 instances := ass.push_vertices(&group.text_offsets, len(glyph.instances))
+//                 copy(instances.memory, glyph.instances[:])
 
-                positions := ass.static_vertices(glyph.n_positions, glyph.positions_offset, ass.Vertex_Position)
+//                 positions := ass.static_vertices(glyph.n_positions, glyph.positions_offset, ass.Vertex_Position)
 
-                winding_number_pass := add_entry(group, .Triangle, .Winding_Number, false)
-                winding_number_pass.positions = positions
-                winding_number_pass.instances = instances
-                winding_number_pass.indices = ass.static_vertices(glyph.n_triangle_fan_indices, glyph.triangle_fan_offset, u32)
+//                 winding_number_pass := add_entry(group, .Triangle, .Winding_Number, false)
+//                 winding_number_pass.positions = positions
+//                 winding_number_pass.instances = instances
+//                 winding_number_pass.indices = ass.static_vertices(glyph.n_triangle_fan_indices, glyph.triangle_fan_offset, u32)
 
-                entry_cover := add_entry(group, .Triangle_Strip, .Text_Cover, true)
-                entry_cover.positions = ass.push_vertices(&group.positions, 4)
-                entry_cover.instances = instances
-                entry_cover_vertices := &entry_cover.positions.memory
+//                 entry_cover := add_entry(group, .Triangle_Strip, .Text_Cover, true)
+//                 entry_cover.positions = ass.push_vertices(&group.positions, 4)
+//                 entry_cover.instances = instances
+//                 entry_cover_vertices := &entry_cover.positions.memory
 
-                glyph_width := glyph.max_x - glyph.min_x
+//                 glyph_width := glyph.max_x - glyph.min_x
 
-                entry_cover_vertices[0] = {glyph.min_x, glyph.max_y, 0}
-                entry_cover_vertices[1] = {glyph.max_x, glyph.max_y, 0}
-                entry_cover_vertices[2] = {glyph.min_x, glyph.min_y, 0}
-                entry_cover_vertices[3] = {glyph.max_x, glyph.min_y, 0}
+//                 entry_cover_vertices[0] = {glyph.min_x, glyph.max_y, 0}
+//                 entry_cover_vertices[1] = {glyph.max_x, glyph.max_y, 0}
+//                 entry_cover_vertices[2] = {glyph.min_x, glyph.min_y, 0}
+//                 entry_cover_vertices[3] = {glyph.max_x, glyph.min_y, 0}
 
-                if glyph.n_interior_bezier_indices + glyph.n_exterior_bezier_indices > 0 {
-                    bezier_triangles_pass := add_entry(group, .Triangle, .Text_Stencil, false)
-                    bezier_triangles_pass.positions = positions
-                    bezier_triangles_pass.instances = instances
-                    bezier_triangles_pass.indices = ass.static_vertices(
-                        glyph.n_interior_bezier_indices + glyph.n_exterior_bezier_indices, glyph.interior_bezier_offset, u32)
+//                 if glyph.n_interior_bezier_indices + glyph.n_exterior_bezier_indices > 0 {
+//                     bezier_triangles_pass := add_entry(group, .Triangle, .Text_Stencil, false)
+//                     bezier_triangles_pass.positions = positions
+//                     bezier_triangles_pass.instances = instances
+//                     bezier_triangles_pass.indices = ass.static_vertices(
+//                         glyph.n_interior_bezier_indices + glyph.n_exterior_bezier_indices, glyph.interior_bezier_offset, u32)
 
-                    if glyph.n_interior_bezier_indices > 0 {
-                        bezier_interior_stencil_pass := add_entry(group, .Triangle, .Text_Bezier_Interior_Stencil, false)
-                        bezier_interior_stencil_pass.positions = positions
-                        bezier_interior_stencil_pass.instances = instances
-                        bezier_interior_stencil_pass.indices = ass.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
-                    }
+//                     if glyph.n_interior_bezier_indices > 0 {
+//                         bezier_interior_stencil_pass := add_entry(group, .Triangle, .Text_Bezier_Interior_Stencil, false)
+//                         bezier_interior_stencil_pass.positions = positions
+//                         bezier_interior_stencil_pass.instances = instances
+//                         bezier_interior_stencil_pass.indices = ass.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
+//                     }
 
-                    if glyph.n_exterior_bezier_indices > 0 {
-                        bezier_exterior_stencil_pass := add_entry(group, .Triangle, .Text_Bezier_Exterior_Stencil, false)
-                        bezier_exterior_stencil_pass.positions = positions
-                        bezier_exterior_stencil_pass.instances = instances
-                        bezier_exterior_stencil_pass.indices = ass.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
-                    }
+//                     if glyph.n_exterior_bezier_indices > 0 {
+//                         bezier_exterior_stencil_pass := add_entry(group, .Triangle, .Text_Bezier_Exterior_Stencil, false)
+//                         bezier_exterior_stencil_pass.positions = positions
+//                         bezier_exterior_stencil_pass.instances = instances
+//                         bezier_exterior_stencil_pass.indices = ass.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
+//                     }
 
-                    if glyph.n_interior_bezier_indices > 0 {
-                        bezier_interior_color_pass := add_entry(group, .Triangle, .Text_Bezier_Interior_Color, false)
-                        bezier_interior_color_pass.positions = positions
-                        bezier_interior_color_pass.instances = instances
-                        bezier_interior_color_pass.indices = ass.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
-                    }
+//                     if glyph.n_interior_bezier_indices > 0 {
+//                         bezier_interior_color_pass := add_entry(group, .Triangle, .Text_Bezier_Interior_Color, false)
+//                         bezier_interior_color_pass.positions = positions
+//                         bezier_interior_color_pass.instances = instances
+//                         bezier_interior_color_pass.indices = ass.static_vertices(glyph.n_interior_bezier_indices, glyph.interior_bezier_offset, u32)
+//                     }
 
-                    if glyph.n_exterior_bezier_indices > 0 {
-                        bezier_exterior_color_pass := add_entry(group, .Triangle, .Text_Bezier_Exterior_Color, false)
-                        bezier_exterior_color_pass.positions = positions
-                        bezier_exterior_color_pass.instances = instances
-                        bezier_exterior_color_pass.indices = ass.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
-                    }
-                }
+//                     if glyph.n_exterior_bezier_indices > 0 {
+//                         bezier_exterior_color_pass := add_entry(group, .Triangle, .Text_Bezier_Exterior_Color, false)
+//                         bezier_exterior_color_pass.positions = positions
+//                         bezier_exterior_color_pass.instances = instances
+//                         bezier_exterior_color_pass.indices = ass.static_vertices(glyph.n_exterior_bezier_indices, glyph.exterior_bezier_offset, u32)
+//                     }
+//                 }
 
-                entry_stencil_clean := add_entry(group, .Triangle_Strip, .Text_Clean_Stencil, true)
-                entry_stencil_clean.positions = entry_cover.positions
-                entry_stencil_clean.instances = instances
+//                 entry_stencil_clean := add_entry(group, .Triangle_Strip, .Text_Clean_Stencil, true)
+//                 entry_stencil_clean.positions = entry_cover.positions
+//                 entry_stencil_clean.instances = instances
 
-                clear(&glyph.instances)
-            }
-        }
-    }
-}
+//                 clear(&glyph.instances)
+//             }
+//         }
+//     }
+// }
 
 push_sky :: proc(group: ^Render_Group) {
     entry := add_entry(group, .Triangle, .Sky, dynamic_buffer = true, key = .Background)

@@ -199,7 +199,6 @@ Renderer_Context :: struct {
         poses_memory:           rawptr,
     },
     root_signature:             ^d3d12.IRootSignature,
-    textures:                   map[ass.ID]u32,
     shader_compiler:            DXC_Compiler,
     shaders:                    [Shader_ID]DXC_Shader,
     shader_pipelines:           [Shader_Pipeline_ID]^d3d12.IPipelineState,
@@ -489,8 +488,8 @@ initialize_renderer :: proc(
 
     // Shader resource views
     n_textures: u32 = 1
-    for id, texture in asset_manager.registry {
-        #partial switch variant in texture.data {
+    for name, asset in asset_manager.registry {
+        #partial switch variant in asset.data {
             case ass.Texture:
                 n_textures += 1
         }
@@ -567,10 +566,10 @@ initialize_renderer :: proc(
     defer delete(static_indices)
 
     // Asset related vertex buffers: meshes and fonts
-    for id, asset in asset_manager.registry {
-        switch variant in asset.data {
-            case Mesh:
-                for &primitive in mesh.primitives {
+    for name, asset in asset_manager.registry {
+        #partial switch &variant in asset.data {
+            case ass.Mesh:
+                for &primitive in variant.primitives {
                     primitive.position_offset = len(static_positions)
                     append(&static_positions, ..primitive.positions)
                     delete(primitive.positions)
@@ -591,15 +590,12 @@ initialize_renderer :: proc(
                         delete(primitive.joints)
                     }
                 }
-            case Texture:
-                barrier := create_texture(renderer, texture, &srv_handle)
+            case ass.Texture:
+                barrier := create_texture(renderer, &variant, &srv_handle)
                 append(&resource_barriers, barrier)
-            case Font: 
+            case ass.Font:
+                ass.load_font_vertices(&variant, &static_positions, &static_indices)
         }
-    }
-    
-    for name, &font in asset_manager.fonts {
-        ass.load_font_vertices(&font, &static_positions, &static_indices)
     }
 
     renderer.static_buffers.position = create_static_buffer(renderer, static_positions[:])
@@ -855,7 +851,7 @@ create_texture :: proc(
         },
     }
     renderer.device->CreateShaderResourceView(texture_buffer, &srv_desc, srv_handle^)
-    renderer.textures[texture.id] = u32(renderer.srv_heap.descriptor_count)
+    texture.gpu_index = u32(renderer.srv_heap.descriptor_count)
     srv_handle.ptr += uint(renderer.srv_heap.descriptor_size)
     renderer.srv_heap.descriptor_count += 1
 
@@ -1042,13 +1038,13 @@ render :: proc(memory: ^Game_Memory) {
             joints = u32(entry.pose.count),
         }
         if entry.material.texture.color != 0 {
-            per_draw_data.color_texture_index = renderer.textures[entry.material.texture.color]
+            per_draw_data.color_texture_index = entry.material.texture.color
         }
         if entry.material.texture.normal != 0 {
-            per_draw_data.normal_texture_index = renderer.textures[entry.material.texture.normal]
+            per_draw_data.normal_texture_index = entry.material.texture.normal
         }
         if entry.material.texture.pbr != 0 {
-            per_draw_data.pbr_texture_index = renderer.textures[entry.material.texture.pbr]
+            per_draw_data.pbr_texture_index = entry.material.texture.pbr
         }
         per_draw_data_address := allocate_from_ring_buffer(ring_buffer, per_draw_data)
         renderer.command_list->SetGraphicsRootConstantBufferView(2, per_draw_data_address)

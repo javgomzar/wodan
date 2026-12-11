@@ -1,7 +1,9 @@
 package test
 
-import "core:testing"
+import "core:mem"
 import "core:slice"
+import "core:reflect"
+import "core:testing"
 import "../ass"
 
 
@@ -13,11 +15,18 @@ test_serialization_string :: proc(t: ^testing.T) {
     block := make([]byte, expected_size, context.temp_allocator)
 
     bytes_written := ass.serialize_string(block, test_string)
-    result_string, size := ass.deserialize_string(block)
+    bytes_needed := 0
+    ass.add_necessary_memory_size(&bytes_needed, test_string)
+    testing.expect(t, bytes_needed == len(test_string))
+    deserialized_block := make_aligned([]byte, bytes_needed, 64)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
+    result_string, size := ass.deserialize_string(block, &arena)
+    testing.expect(t, arena.offset == bytes_needed)
 
     testing.expect(t, test_string == result_string)
     testing.expect(t, size == expected_size)
-    delete(result_string)
 }
 
 @(test)
@@ -27,16 +36,18 @@ test_serialization_slice :: proc(t: ^testing.T) {
     block := make([]byte, expected_size, context.temp_allocator)
 
     bytes_written := ass.serialize_slice(block, numbers)
-    result, actual_size := ass.deserialize_slice(block, []int)
+    bytes_needed := 0
+    ass.add_necessary_memory_size(&bytes_needed, numbers)
+    testing.expect(t, bytes_needed == len(numbers) * size_of(int))
+    deserialized_block := make([]byte, bytes_needed)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
+    allocator := mem.arena_allocator(&arena)
+    result, actual_size := ass.deserialize_slice(block, []int, allocator)
     testing.expect(t, expected_size == actual_size)
 
-    for i in 0..<len(numbers) {
-        actual := result[i]
-        expected := numbers[i]
-        testing.expect(t, actual == expected)
-    }
-
-    delete(result)
+    testing.expect(t, reflect.equal(result, numbers, including_indirect_array_recursion = true))
 }
 
 @(test)
@@ -103,10 +114,17 @@ test_serialization_struct :: proc(t: ^testing.T) {
 
     bytes_written := ass.serialize(memory, test_struct)
     testing.expect(t, expected_size == bytes_written)
+    bytes_needed := 0
+    ass.add_necessary_memory_size(&bytes_needed, test_struct)
+    deserialized_block := make_aligned([]byte, bytes_needed, 64)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
 
     load_struct: Test_Struct
-    load_size := ass.deserialize(memory, load_struct)
+    load_size := ass.deserialize(memory, load_struct, &arena)
     testing.expect(t, bytes_written == load_size)
+    testing.expect(t, arena.offset == bytes_needed)
 
     testing.expect(t, test_struct.test_bool == load_struct.test_bool)
     testing.expect(t, test_struct.test_int == load_struct.test_int)
@@ -119,9 +137,6 @@ test_serialization_struct :: proc(t: ^testing.T) {
     testing.expect(t, test_struct.test_array == test_struct.test_array)
     testing.expect(t, test_struct.test_enum == load_struct.test_enum)
     testing.expect(t, load_struct.test_ptr == nil)
-
-    delete(load_struct.test_string)
-    delete(load_struct.test_slice)
 }
 
 @(test)
@@ -135,20 +150,27 @@ test_serialization_union :: proc(t: ^testing.T) {
 
     bytes_written := ass.serialize(memory, test_union)
     testing.expect(t, expected_size == bytes_written)
-
+    bytes_needed := 0
+    ass.add_necessary_memory_size(&bytes_needed, test_union)
+    deserialized_block := make_aligned([]byte, bytes_needed, 64)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
     load_union: Test_Union_Type
-    load_size := ass.deserialize(memory, load_union)
+    load_size := ass.deserialize(memory, load_union, &arena)
     testing.expect(t, bytes_written == load_size)
+    testing.expect(t, arena.offset == bytes_needed)
 
     testing.expect(t, load_union.(string) == test_union.(string))
-
-    delete(load_union.(string))
 }
 
 @(test)
 test_serialization_material :: proc(t: ^testing.T) {
-    material: ass.Material = ass.default_material
-    material.name = "Test"
+    material: ass.Material = {
+        base_color = {0.5, 0.5, 0.5, 1.0},
+        roughness = 1.0,
+        metallic = 1.0,
+    }
 
     expected_size := ass.get_serialized_size(material)
     memory := make([]byte, expected_size)
@@ -162,11 +184,16 @@ test_serialization_material :: proc(t: ^testing.T) {
     testing.expect(t, expected_size == write_size)
 
     deserialized_material: ass.Material
-    read_size := ass.deserialize(memory, deserialized_material)
+    bytes_needed := 0
+    ass.add_necessary_memory_size(&bytes_needed, material)
+    deserialized_block := make([]byte, bytes_needed)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
+    read_size := ass.deserialize(memory, deserialized_material, &arena)
     testing.expect(t, write_size == read_size)
+    testing.expect(t, arena.offset == bytes_needed)
 
-    testing.expect(t, material.name == deserialized_material.name)
-    delete(deserialized_material.name)
     testing.expect(t, material.base_color == deserialized_material.base_color)
     testing.expect(t, material.metallic == deserialized_material.metallic)
     testing.expect(t, material.roughness == deserialized_material.roughness)
@@ -177,7 +204,6 @@ test_serialization_material :: proc(t: ^testing.T) {
 @(test)
 test_serialization_mesh :: proc(t: ^testing.T) {
     mesh: ass.Mesh
-    mesh.name = "Test"
 
     positions := [3]ass.Vertex_Position{
         {0, 0, 0},
@@ -247,10 +273,16 @@ test_serialization_mesh :: proc(t: ^testing.T) {
     testing.expect(t, expected_size == write_size)
 
     deserialized_mesh: ass.Mesh
-    read_size := ass.deserialize(block, deserialized_mesh)
+    bytes_needed := 0
+    ass.add_necessary_memory_size(&bytes_needed, mesh)
+    deserialized_block := make_aligned([]byte, bytes_needed, 64)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
+    read_size := ass.deserialize(block, deserialized_mesh, &arena)
     testing.expect(t, write_size == read_size)
+    testing.expect(t, arena.offset == bytes_needed)
 
-    testing.expect(t, mesh.name == deserialized_mesh.name)
     testing.expect(t, len(mesh.primitives) == len(deserialized_mesh.primitives))
     for primitive, index in mesh.primitives {
         deserialized_primitive := deserialized_mesh.primitives[index]
@@ -260,8 +292,6 @@ test_serialization_mesh :: proc(t: ^testing.T) {
         testing.expect(t, slice.equal(primitive.attributes, deserialized_primitive.attributes))
         testing.expect(t, slice.equal(primitive.joints, deserialized_primitive.joints))
     }
-
-    ass.release_mesh(&deserialized_mesh)
 }
 
 @(test)
@@ -304,8 +334,13 @@ test_serialization_skeleton :: proc(t: ^testing.T) {
     testing.expect(t, expected_size == bytes_written)
 
     loaded_skeleton: ass.Skeleton
-    ass.deserialize(memory, loaded_skeleton)
-    defer delete(loaded_skeleton.joints)
+    bytes_needed := 0
+    ass.add_necessary_memory_size(&bytes_needed, skeleton)
+    deserialized_block := make_aligned([]byte, bytes_needed, 64)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
+    ass.deserialize(memory, loaded_skeleton, &arena)
     testing.expect(t, skeleton.root_joint == loaded_skeleton.root_joint)
     testing.expect(t, len(skeleton.joints) == len(loaded_skeleton.joints))
 
@@ -313,7 +348,6 @@ test_serialization_skeleton :: proc(t: ^testing.T) {
         loaded_joint := loaded_skeleton.joints[index]
         testing.expect(t, joint.id == loaded_joint.id)
         testing.expect(t, joint.name == loaded_joint.name)
-        delete(loaded_joint.name)
         testing.expect(t, joint.parent == loaded_joint.parent)
         testing.expect(t, joint.inverse_bind == loaded_joint.inverse_bind)
         testing.expect(t, joint.rest_pose == loaded_joint.rest_pose)
@@ -324,8 +358,7 @@ test_serialization_skeleton :: proc(t: ^testing.T) {
 @(test)
 test_serialization_animation :: proc(t: ^testing.T) {
     animation: ass.Animation = {
-        name = "Test Animation",
-        skeleton = 1,
+        skeleton = ass.ass_id("skeleton_1"),
         channels = {
             {
                 joint = 0,
@@ -371,11 +404,16 @@ test_serialization_animation :: proc(t: ^testing.T) {
     testing.expect(t, expected_size == bytes_written)
 
     loaded_animation: ass.Animation
-    loaded_size := ass.deserialize(memory, loaded_animation)
+    bytes_needed: int = 0
+    ass.add_necessary_memory_size(&bytes_needed, animation)
+    deserialized_block := make_aligned([]byte, bytes_needed, 64)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
+    loaded_size := ass.deserialize(memory, loaded_animation, &arena)
     testing.expect(t, expected_size == loaded_size)
+    testing.expect(t, arena.offset == bytes_needed)
 
-    testing.expect(t, animation.name == loaded_animation.name)
-    delete(loaded_animation.name)
     testing.expect(t, animation.skeleton == loaded_animation.skeleton)
     for channel, index in animation.channels {
         loaded_channel := loaded_animation.channels[index]
@@ -385,20 +423,61 @@ test_serialization_animation :: proc(t: ^testing.T) {
         testing.expect(t, channel.min_time == loaded_channel.min_time)
         testing.expect(t, channel.max_time == loaded_channel.max_time)
         testing.expect(t, slice.equal(channel.input, loaded_channel.input))
-        delete(loaded_channel.input)
         testing.expect(t, slice.equal(channel.output, loaded_channel.output))
-        delete(loaded_channel.output)
     }
-    delete(loaded_animation.channels)
 }
 
 @(test)
-test_separation :: proc(t: ^testing.T) {
-    testing.expect_value(t, ass.separate_points({0, 1, 0}, {1, 0}, {-1, 0}), true)
-    testing.expect_value(t, ass.separate_points({0, 0, 1}, {0, 1}, {0, -1}), true)
-    testing.expect_value(t, ass.separate_points({0, 1, 1}, {1, 1}, {-1, -1}), true)
-    testing.expect_value(t, ass.separate_points({0, 1, -1}, {1, -1}, {-1, 1}), true)
-    testing.expect_value(t, ass.separate_points({0, 1, 0}, {0, 1}, {0, -1}), false)
-    testing.expect_value(t, ass.separate_points({-2, 0, 1}, {0, 1}, {0, 3}), true)
-    testing.expect_value(t, ass.separate_points({1, 0, 1}, {0, 1}, {0, 3}), false)
+test_serialize_font :: proc(t: ^testing.T) {
+    font := ass.import_ttf("file/asset/test/BlackChancery.ttf", .English, context.temp_allocator)
+    expected_size := ass.get_serialized_size(font)
+    memory := make([]byte, expected_size)
+    defer delete(memory)
+    bytes_written := ass.serialize(memory, font)
+    testing.expect(t, bytes_written == expected_size)
+
+    loaded_font: ass.Font
+    bytes_needed: int = 0
+    ass.add_necessary_memory_size(&bytes_needed, font)
+    deserialized_block := make_aligned([]byte, bytes_needed, 64)
+    defer delete(deserialized_block)
+    arena: mem.Arena
+    mem.arena_init(&arena, deserialized_block)
+    loaded_size := ass.deserialize(memory, loaded_font, &arena)
+    testing.expect(t, loaded_size == expected_size)
+    testing.expect(t, arena.offset == bytes_needed)
+
+    testing.expect(t, font.space_advance == loaded_font.space_advance)
+    testing.expect(t, font.line_jump == loaded_font.line_jump)
+    testing.expect(t, font.min_x == loaded_font.min_x)
+    testing.expect(t, font.max_x == loaded_font.max_x)
+    testing.expect(t, font.min_y == loaded_font.min_y)
+    testing.expect(t, font.max_y == loaded_font.max_y)
+    testing.expect(t, font.units_per_em == loaded_font.units_per_em)
+    testing.expect(t, len(font.glyphs) == len(loaded_font.glyphs))
+    for glyph, glyph_idx in font.glyphs {
+        loaded_glyph := loaded_font.glyphs[glyph_idx]
+        testing.expect(t, glyph.id == loaded_glyph.id)
+        testing.expect(t, glyph.code == loaded_glyph.code)
+        testing.expect(t, glyph.min_x == loaded_glyph.min_x)
+        testing.expect(t, glyph.max_x == loaded_glyph.max_x)
+        testing.expect(t, glyph.min_y == loaded_glyph.min_y)
+        testing.expect(t, glyph.max_y == loaded_glyph.max_y)
+        testing.expect(t, glyph.advance == loaded_glyph.advance)
+        testing.expect(t, glyph.left_side_bearing == loaded_glyph.left_side_bearing)
+        testing.expect(t, glyph.composite == loaded_glyph.composite)
+        testing.expect(t, glyph.n_positions == loaded_glyph.n_positions)
+        testing.expect(t, glyph.n_triangle_fan_indices == loaded_glyph.n_triangle_fan_indices)
+        testing.expect(t, glyph.n_interior_bezier_indices == loaded_glyph.n_interior_bezier_indices)
+        testing.expect(t, glyph.n_exterior_bezier_indices == loaded_glyph.n_exterior_bezier_indices)
+        for contour, cont_idx in glyph.contours {
+            loaded_contour := loaded_glyph.contours[cont_idx]
+            for point, point_idx in contour.points {
+                testing.expect(t, point == loaded_contour.points[point_idx])
+            }
+        }
+    }
+
+    delete(font.code_to_index)
+    delete(font.glyph_id_to_index)
 }

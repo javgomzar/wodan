@@ -1,5 +1,7 @@
 package ass
 
+import "core:log"
+
 
 Unicode_Range_Name :: enum {
     Basic_Latin,
@@ -16,7 +18,7 @@ Unicode_Range_Name :: enum {
     Arabic,
 }
 
-unicode_ranges :: [Unicode_Range_Name][2]i32 {
+unicode_ranges := [Unicode_Range_Name][2]i32 {
     .Basic_Latin                 = {0x21, 0x7e},
     .Latin1_Supplement           = {0xa1, 0xff},
     .Latin_Extended              = {0x100, 0x24f},
@@ -43,6 +45,38 @@ Language :: enum {
     Greek,
 }
 
+language_code :: [Language]string {
+    .English = "EN",
+    .Spanish = "ES",
+    .French = "FR",
+    .Italian = "IT",
+    .German = "DE",
+    .Russian = "RU",
+    .Greek = "EL",
+}
+
+get_language :: proc(short: string) -> (language: Language) {
+    switch short {
+        case language_code[.English]:
+            language = .English
+        case language_code[.Spanish]:
+            language = .Spanish
+        case language_code[.French]:
+            language = .French
+        case language_code[.Italian]:
+            language = .Italian
+        case language_code[.German]:
+            language = .German
+        case language_code[.Russian]:
+            language = .Russian
+        case language_code[.Greek]:
+            language = .Greek
+        case:
+            log.fatal("Invalid language")
+    }
+    return
+}
+
 unicode_range_flags := [Language]Unicode_Range_Flags {
     .English = {.Basic_Latin},
     .Spanish = {.Basic_Latin, .Latin1_Supplement},
@@ -53,9 +87,14 @@ unicode_range_flags := [Language]Unicode_Range_Flags {
     .Greek   = {.Greek_Coptic},
 }
 
-get_language_glyph_count :: proc(language: Language) {
-    for range_flag in unicode_range_flags[language] {
-        
+get_language_glyph_count :: proc(language: Language) -> (count: int) {
+    for flag in unicode_range_flags[language] {
+        range := unicode_ranges[flag]
+        count += int(range[1] - range[0])
     }
+    return
 }
 
+Text :: struct {
+    content: [Language]string,
+}

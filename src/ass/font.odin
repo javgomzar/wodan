@@ -2,6 +2,7 @@ package ass
 
 import "core:os"
 import "core:log"
+import "core:mem"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -46,26 +47,14 @@ Glyph :: struct {
 }
 
 Font :: struct {
-    name:                 string,
     space_advance:        f32,
     line_jump:            f32,
     min_x, max_x:         f32,
     min_y, max_y:         f32,
     units_per_em:         f32,
     glyphs:               []Glyph,
-    code_to_index:        map[i32]i32 `serialize:"false`,
-    glyph_id_to_index:    map[i32]i32 `serialize:"false`,
-}
-
-fonts_path :: "file/asset/font"
-
-load_font :: proc(font: ^Font, language: Language, path: string) {
-    font^ = import_ttf(path, language)
-
-    for &glyph, index in font.glyphs {
-        font.code_to_index[glyph.code] = i32(index)
-        font.glyph_id_to_index[glyph.id] = i32(index)
-    }
+    code_to_index:        map[i32]i32 `serialize:"false"`,
+    glyph_id_to_index:    map[i32]i32 `serialize:"false"`,
 }
 
 release_font :: proc(font: ^Font) {
@@ -324,18 +313,12 @@ get_ttf_coordinate :: proc(is_short: bool, repeat_or_positive: bool, last: i16, 
     return
 }
 
-import_ttf :: proc(path: string, language: Language) -> (result: Font) {
+import_ttf :: proc(path: string, language: Language, allocator: mem.Allocator) -> (result: Font) {
     _, filename := os.split_path(path)
     font_name, _ := os.split_filename(filename)
-    result.name = strings.clone(font_name)
 
-    arena: vmem.Arena
-    vmem_error := vmem.arena_init_growing(&arena)
-    if vmem_error != nil do log.fatal("Failed to initialize memory arena for GLB asset", path)
-    defer vmem.arena_destroy(&arena)
-    allocator := vmem.arena_allocator(&arena)
-
-    data, os_error := os.read_entire_file(path, allocator)
+    data, os_error := os.read_entire_file(path, context.allocator)
+    defer delete(data)
     if os_error != nil do log.fatal("Failed to read font file", path)
     header := extract_from_memory(data, TTF_Header)
     assert(header.SFNT_version == 0x00010000)
@@ -427,7 +410,8 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
     other_left_side_bearings := cast([^]FWORD)horizontal_metrics_table[hhead_table.number_of_hmetrics:]
 
     // Collect glyph data location in memory
-    glyph_offsets := make([]u32, n_glyphs + 1, allocator)
+    glyph_offsets := make([]u32, n_glyphs + 1, context.allocator)
+    defer delete(glyph_offsets)
     switch head_table.index_to_loc_format {
         case 0:
             short_location_table := cast([^]u16be)location_table
@@ -447,8 +431,10 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
     result.space_advance = f32(horizontal_metrics_table[space_glyph_id].advance_width)
 
     // Parse glyphs
-    glyph_ids := make([dynamic]i32, allocator)
-    codes := make([dynamic]i32, allocator)
+    glyph_ids := make([dynamic]i32, context.allocator)
+    defer delete(glyph_ids)
+    codes := make([dynamic]i32, context.allocator)
+    defer delete(codes)
     append(&glyph_ids, 0)
     append(&codes, 0)
     result.code_to_index[0] = 0
@@ -462,7 +448,7 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
                 offset := glyph_offsets[glyph_id]
                 glyph_size := glyph_offsets[glyph_id + 1] - offset
                 if glyph_size == 0 {
-                    log.warn("Glyph", glyph_id, "is empty for font", result.name)
+                    log.warn("Glyph", glyph_id, "is empty for font", path)
                     continue
                 }
                 if glyph_id != 0 {
@@ -475,7 +461,7 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
         }
     }
 
-    result.glyphs = make([]Glyph, len(glyph_ids))
+    result.glyphs = make([]Glyph, len(glyph_ids), allocator)
     for glyph_id, index in glyph_ids {
         glyph := &result.glyphs[index]
         glyph.id = glyph_id
@@ -502,13 +488,13 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
         glyph.max_y = f32(glyph_header.max_y)
 
         if glyph_header.n_contours == 0 {
-            log.warn("Glyph", glyph_id, "has zero contours for font", result.name)
+            log.warn("Glyph", glyph_id, "has zero contours for font", path)
             continue
         }
 
         // Simple glyphs
         if glyph_header.n_contours > 0 {
-            glyph.contours = make([]Glyph_Contour, glyph_header.n_contours)
+            glyph.contours = make([]Glyph_Contour, glyph_header.n_contours, allocator)
             end_pts_of_contours := (cast([^]u16be)raw_data(glyph_data))[:glyph_header.n_contours]
             glyph_data = glyph_data[2*glyph_header.n_contours:]
 
@@ -562,7 +548,7 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
                 previous_on_curve := false
                 contour := &glyph.contours[contour_index]
                 
-                points := make([dynamic]Glyph_Contour_Point, allocator)
+                points := make([dynamic]Glyph_Contour_Point, context.allocator)
                 defer delete(points)
                 for ;point_index <= int(end_point); point_index += 1 {
                     current_flags := flags[0]
@@ -614,7 +600,7 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
                     else do flags = flags[1:]
                 }
 
-                contour.points = make([]Glyph_Contour_Point, len(points), context.allocator)
+                contour.points = make([]Glyph_Contour_Point, len(points), allocator)
                 copy(contour.points, points[:])
                 glyph.n_positions += len(points)
             }
@@ -626,7 +612,8 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
         if glyph_header.n_contours < 0 {
             glyph.composite = true
             pointer := cast([^]u16be)raw_data(glyph_data)
-            children := make([dynamic]Glyph_Composite_Record, allocator)
+            children := make([dynamic]Glyph_Composite_Record, context.allocator)
+            defer delete(children)
             for {
                 translation: [2]f32
                 transform: matrix[2, 2]f32
@@ -710,7 +697,7 @@ import_ttf :: proc(path: string, language: Language) -> (result: Font) {
                 if .More_Components not_in flags do break
             }
 
-            glyph.children = make([]Glyph_Composite_Record, len(children))
+            glyph.children = make([]Glyph_Composite_Record, len(children), allocator)
             copy(glyph.children, children[:])
         }
     }
