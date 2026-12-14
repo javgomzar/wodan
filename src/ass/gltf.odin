@@ -258,10 +258,9 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
         for gltf_image in gltf_asset.images {
             bufferview := gltf_asset.bufferViews[gltf_image.bufferView]
             image_memory := gltf_asset.buffers[bufferview.buffer].memory[bufferview.byteOffset:]
-            id := len(assets)
-            name := fmt.tprintf("%s.image_%d", asset_name, id)
+            name := fmt.tprintf("%s.image_%d", asset_name, len(textures))
             texture := add_asset(assets, name, Texture)
-            append(&textures, ID(id))
+            append(&textures, ass_id(name))
             pixels := stbi.load_from_memory(
                 raw_data(image_memory),
                 i32(bufferview.byteLength),
@@ -285,9 +284,9 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
     if n_materials > 0 {
         start_materials := common.get_wall_clock()
         for gltf_material in gltf_asset.materials {
-            id := ID(len(assets))
-            material := add_asset(assets, gltf_material.name, Material)
-            append(&materials, id)
+            name := fmt.tprintf("%s.material_%d", asset_name, len(materials))
+            material := add_asset(assets, name, Material)
+            append(&materials, ass_id(name))
     
             base_color, ok_color := gltf_material.pbrMetallicRoughness.baseColorFactor.?
             if !ok_color do base_color = {1, 1, 1, 1}

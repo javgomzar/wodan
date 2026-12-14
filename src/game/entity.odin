@@ -50,18 +50,15 @@ initialize_entity_manager :: proc(asset_manager: ^ass.Manager, manager: ^Entity_
     male.name = "Male"
     male.tags = { .Render, .Animated }
     male.mesh = ass.get_asset(asset_manager, ass.ass_id("Superhero_Male"), ass.Mesh)
-    // animation := ass.get_animation(asset_manager, asset_manager.catalog.animation.animations[0])
-    // skeleton := ass.get_skeleton(asset_manager, male.ass.skeletons[0])
-    // ass.start_animator(&male.animator, skeleton, animation)
+    ass.start_animator(asset_manager, &male.animator, ass.ass_id("A_TPose"))
 
     // Female
     female := create_entity(manager)
     female.name = "Female"
     female.tags = { .Render, .Animated }
     female.mesh = ass.get_asset(asset_manager, ass.ass_id("Superhero_Female"), ass.Mesh)
-    // skeleton = ass.get_skeleton(asset_manager, female.ass.skeletons[0])
-    // ass.start_animator(&female.animator, skeleton, animation)
     female.position = {2, 0, 0}
+    ass.start_animator(asset_manager, &female.animator, ass.ass_id("A_TPose"))
 }
 
 create_entity :: proc(manager: ^Entity_Manager) -> ^Entity {
@@ -124,18 +121,15 @@ update_entities :: proc(memory: ^Game_Memory) {
         if .Render in entity.tags {
             assert(entity.mesh != nil)
             animator := .Animated in entity.tags ? &entity.animator : nil
-            // for mesh_id in entity.ass.meshes {
-            //     mesh := ass.get_mesh(&memory.asset_manager, mesh_id)
-            //     push_mesh(
-            //         &memory.render_group,
-            //         mesh,
-            //         .Mesh,
-            //         translation = entity.position,
-            //         rotation = entity.rotation,
-            //         scale = entity.scale,
-            //         animator = animator,
-            //     )
-            // }
+            push_mesh(
+                &memory.render_group,
+                entity.mesh,
+                .Mesh,
+                translation = entity.position,
+                rotation = entity.rotation,
+                scale = entity.scale,
+                animator = animator,
+            )
         }
 
         if .Animated in entity.tags {

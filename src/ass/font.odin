@@ -35,12 +35,12 @@ Glyph :: struct {
     contours:                  []Glyph_Contour,
     children:                  []Glyph_Composite_Record,
     n_positions:               int,
-    positions_offset:          int `serialize:"false"`,
     n_triangle_fan_indices:    int,
-    triangle_fan_offset:       int `serialize:"false"`,
     n_interior_bezier_indices: int,
-    interior_bezier_offset:    int `serialize:"false"`,
     n_exterior_bezier_indices: int,
+    positions_offset:          int `serialize:"false"`,
+    triangle_fan_offset:       int `serialize:"false"`,
+    interior_bezier_offset:    int `serialize:"false"`,
     exterior_bezier_offset:    int `serialize:"false"`,
     instances_offset:          int `serialize:"false"`,
     instances:                 [dynamic]u32 `serialize:"false"`,
@@ -63,7 +63,7 @@ release_font :: proc(font: ^Font) {
             delete(contour.points)
         }
         delete(glyph.contours)
-        delete(glyph.instances)
+        // delete(glyph.instances)
     }
     delete(font.glyphs)
     delete(font.code_to_index)

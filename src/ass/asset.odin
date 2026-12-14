@@ -22,7 +22,7 @@ ass_id :: proc(str: string) -> (result: ID) {
 }
 
 str_id :: proc(id: ^ID) -> string {
-    return string(id[:])
+    return strings.string_from_null_terminated_ptr(raw_data(id[:]), ASSET_ID_LENGTH)
 }
 
 Asset :: struct {
@@ -74,9 +74,12 @@ Manager :: struct {
     language: Language,
     catalog: Catalog,
     registry: map[ID]^Asset,
+    fonts: [dynamic]^Font,
+    textures: [dynamic]^Texture,
+    meshes: [dynamic]^Mesh,
 }
 
-add_asset_pack :: proc(registry: ^map[ID]^Asset, path: string, force_process: bool = false) -> Asset_Pack {
+add_asset_pack :: proc(manager: ^Manager, path: string, force_process: bool = false) -> Asset_Pack {
     _, pack_name := os.split_path(path)
     
     process := force_process
@@ -148,11 +151,6 @@ add_asset_pack :: proc(registry: ^map[ID]^Asset, path: string, force_process: bo
                 case "ttf":
                     font := add_asset(&assets, name, Font)
                     font^ = import_ttf(source_file.path, .English, allocator)
-
-                    for &glyph, index in font.glyphs {
-                        font.code_to_index[glyph.code] = i32(index)
-                        font.glyph_id_to_index[glyph.id] = i32(index)
-                    }
                 case "wav":
                     log.error("Asset file importing with extension '.", ext, "' hasn't been implemented yet.", sep="")
                 case:
@@ -172,7 +170,20 @@ add_asset_pack :: proc(registry: ^map[ID]^Asset, path: string, force_process: bo
     end := common.get_wall_clock()
 
     for &asset in result.assets {
-        registry[asset.id] = &asset
+        manager.registry[asset.id] = &asset
+        #partial switch &variant in asset.data {
+            case Font:
+                font := &variant
+                append(&manager.fonts, font)
+                for &glyph, index in variant.glyphs {
+                    font.code_to_index[glyph.code] = i32(index)
+                    font.glyph_id_to_index[glyph.id] = i32(index)
+                }
+            case Texture:
+                append(&manager.textures, &variant)
+            case Mesh:
+                append(&manager.meshes, &variant)
+        }
     }
 
     log.info(asset_file_path, "loaded in", common.get_seconds_elapsed(start, end), "seconds.")
@@ -193,14 +204,14 @@ get_asset :: proc(manager: ^Manager, id: ID, $T: typeid) -> ^T {
         if type, type_ok := asset.data.(T); type_ok {
             return &asset.data.(T)
         }
-        else {
-            log_id := id
-            log.error("Asset '", str_id(&log_id), "' is not of type ", typeid_of(T))
-        }
+        log_id := id
+        log.error("Asset '", str_id(&log_id), "' is not of type ", typeid_of(T))
     }
     else {
-        log_id := id
-        log.error("No asset found with ID '", str_id(&log_id), "'.", sep="")
+        if id != {} {
+            log_id := id
+            log.error("No asset found with ID '", str_id(&log_id), "'.", sep="")
+        }
     }
     return nil
 }
@@ -252,5 +263,5 @@ load :: proc(pack: ^Asset_Pack, path: string) {
 
 initialize_manager :: proc(manager: ^Manager) {
     manager.language = .English
-    manager.catalog.system = add_asset_pack(&manager.registry, "file/asset/system", force_process = true)
+    manager.catalog.system = add_asset_pack(manager, "file/asset/system", force_process = true)
 }

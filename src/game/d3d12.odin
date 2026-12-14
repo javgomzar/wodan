@@ -574,32 +574,34 @@ initialize_renderer :: proc(
 
         }
     }
-    for name, asset in asset_manager.registry {
-        #partial switch &variant in asset.data {
-            case ass.Mesh:
-                for &primitive in variant.primitives {
-                    primitive.position_offset = len(static_positions)
-                    append(&static_positions, ..primitive.positions)
 
-                    if len(primitive.attributes) > 0 {
-                        primitive.attribute_offset = len(static_attributes)
-                        append(&static_attributes, ..primitive.attributes)
-                    }
-                    if len(primitive.indices) > 0 {
-                        primitive.index_offset = len(static_indices)
-                        append(&static_indices, ..primitive.indices)
-                    }
-                    if len(primitive.joints) > 0 {
-                        primitive.joint_offset = len(static_joints)
-                        append(&static_joints, ..primitive.joints)
-                    }
-                }
-            case ass.Texture:
-                barrier := create_texture(renderer, &variant, &srv_handle)
-                append(&resource_barriers, barrier)
-            case ass.Font:
-                ass.load_font_vertices(&variant, &static_positions, &static_indices)
+    for font in asset_manager.fonts {
+        ass.load_font_vertices(font, &static_positions, &static_indices)
+    }
+
+    for mesh in asset_manager.meshes {
+        for &primitive in mesh.primitives {
+            primitive.position_offset = len(static_positions)
+            append(&static_positions, ..primitive.positions)
+
+            if len(primitive.attributes) > 0 {
+                primitive.attribute_offset = len(static_attributes)
+                append(&static_attributes, ..primitive.attributes)
+            }
+            if len(primitive.indices) > 0 {
+                primitive.index_offset = len(static_indices)
+                append(&static_indices, ..primitive.indices)
+            }
+            if len(primitive.joints) > 0 {
+                primitive.joint_offset = len(static_joints)
+                append(&static_joints, ..primitive.joints)
+            }
         }
+    }
+
+    for texture in asset_manager.textures {
+        barrier := create_texture(renderer, texture, &srv_handle)
+        append(&resource_barriers, barrier)
     }
 
     renderer.static_buffers.position = create_static_buffer(renderer, static_positions[:])

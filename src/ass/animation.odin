@@ -78,13 +78,12 @@ Animator :: struct {
 start_animator :: proc(
     manager: ^Manager,
     animator: ^Animator,
-    skeleton_id: ID,
-    animation_id: ID,
+    animation: ID,
     loop: Animator_Loop = .Repeat
 ) {
     animator.time = 0
-    animator.animation = manager.registry[animation_id]
-    animator.skeleton = get_asset(manager, skeleton_id, Skeleton)
+    animator.animation = manager.registry[animation];
+    animator.skeleton = get_asset(manager, animator.animation.data.(Animation).skeleton, Skeleton)
     animator.loop = loop
     if len(animator.indices) > 0 {
         delete(animator.indices)

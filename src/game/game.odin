@@ -16,7 +16,7 @@ initialize_game_state :: proc(memory: ^Game_Memory) {
     catalog := &asset_manager.catalog
     
     // Add assets here
-    catalog.animation = ass.add_asset_pack(registry, "file/asset/animation", force_process = true)
+    catalog.animation = ass.add_asset_pack(asset_manager, "file/asset/animation", force_process = true)
     
     end := common.get_wall_clock()
     log.info("Loaded assets in", 1000.0*common.get_seconds_elapsed(start, end), "milliseconds")
@@ -85,6 +85,6 @@ update_game_state :: proc(memory: ^Game_Memory) {
     update_ui(memory)
     update_entities(memory)
 
-    //send_render_text_commands(render_group)
+    send_render_text_commands(render_group)
     render(memory)
 }
