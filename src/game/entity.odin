@@ -12,6 +12,7 @@ Tag :: enum u64 {
     Render,
     Movable,
     Animated,
+    Character,
 }
 
 Tags :: bit_set[Tag]
@@ -21,17 +22,34 @@ Handle :: struct {
     generation: u32,
 }
 
+Gender :: enum {
+    None,
+    Male,
+    Female,
+}
+
+Race :: enum {
+    None,
+    Human,
+    Elf,
+    Orc,
+}
+
 Entity :: struct {
-    handle:   Handle,
-    parent:   Handle,
-    name:     string,
-    tags:     Tags,
-    position: [3]f32,
-    rotation: quaternion128,
-    scale:    [3]f32,
-    velocity: [3]f32,
-    animator: ass.Animator,
-    mesh:     ^ass.Mesh,
+    handle:        Handle,
+    parent:        Handle,
+    name:          string,
+    tags:          Tags,
+    position:      [3]f32,
+    rotation:      quaternion128,
+    scale:         [3]f32,
+    velocity:      [3]f32,
+    animator:      ass.Animator,
+    gender:        Gender,
+    race:          Race,
+    hair_color:    [3]f32,
+    eye_color:     [3]f32,
+    eyebrow_color: [3]f32,
 }
 
 MAX_ENTITIES :: 256
@@ -48,17 +66,20 @@ initialize_entity_manager :: proc(asset_manager: ^ass.Manager, manager: ^Entity_
     // Male
     male := create_entity(manager)
     male.name = "Male"
-    male.tags = { .Render, .Animated }
-    male.mesh = ass.get_asset(asset_manager, ass.ass_id("Superhero_Male"), ass.Mesh)
-    ass.start_animator(asset_manager, &male.animator, ass.ass_id("A_TPose"))
+    male.gender = .Male
+    male.race = .Human
+    male.tags = { .Render, .Animated, .Character }
+    male.eyebrow_color = {1, 0 ,1}
+    //ass.start_animator(asset_manager, &male.animator, ass.ass_id("A_TPose"))
 
     // Female
     female := create_entity(manager)
     female.name = "Female"
-    female.tags = { .Render, .Animated }
-    female.mesh = ass.get_asset(asset_manager, ass.ass_id("Superhero_Female"), ass.Mesh)
+    female.gender = .Female
+    female.race = .Human
+    female.tags = { .Render, .Animated, .Character }
     female.position = {2, 0, 0}
-    ass.start_animator(asset_manager, &female.animator, ass.ass_id("A_TPose"))
+    //ass.start_animator(asset_manager, &female.animator, ass.ass_id("A_TPose"))
 }
 
 create_entity :: proc(manager: ^Entity_Manager) -> ^Entity {
@@ -119,17 +140,60 @@ update_entities :: proc(memory: ^Game_Memory) {
         entity := &manager.entities[i]
 
         if .Render in entity.tags {
-            assert(entity.mesh != nil)
-            animator := .Animated in entity.tags ? &entity.animator : nil
-            push_mesh(
-                &memory.render_group,
-                entity.mesh,
-                .Mesh,
-                translation = entity.position,
-                rotation = entity.rotation,
-                scale = entity.scale,
-                animator = animator,
-            )
+            if .Character in entity.tags {
+                animator := .Animated in entity.tags ? &entity.animator : nil
+    
+                body: ^ass.Mesh
+                eyebrows: ^ass.Mesh
+                eyes: ^ass.Mesh
+                switch entity.gender {
+                    case .None:
+                    case .Male:
+                        body = ass.get_asset(&memory.asset_manager, ass.ass_id("Human_Male_Body"), ass.Mesh)
+                        eyebrows = ass.get_asset(&memory.asset_manager, ass.ass_id("Human_Male_Eyebrows"), ass.Mesh)
+                        eyes = ass.get_asset(&memory.asset_manager, ass.ass_id("Human_Male_Eyes"), ass.Mesh)
+                    case .Female:
+                        body = ass.get_asset(&memory.asset_manager, ass.ass_id("Human_Female_Body"), ass.Mesh)
+                        eyebrows = ass.get_asset(&memory.asset_manager, ass.ass_id("Human_Female_Eyebrows"), ass.Mesh)
+                        eyes = ass.get_asset(&memory.asset_manager, ass.ass_id("Human_Female_Eyes"), ass.Mesh)
+                    case:
+                        log.fatal("Invalid gender for character entity.")
+                }
+                if body != nil {
+                    push_mesh(
+                        &memory.render_group,
+                        body,
+                        .Mesh,
+                        translation = entity.position,
+                        rotation = entity.rotation,
+                        scale = entity.scale,
+                        animator = animator,
+                    )
+                }
+                if eyebrows != nil {
+                    push_mesh(
+                        &memory.render_group,
+                        eyebrows,
+                        .Mesh,
+                        translation = entity.position,
+                        rotation = entity.rotation,
+                        scale = entity.scale,
+                        animator = animator,
+                        color = {entity.eyebrow_color.x, entity.eyebrow_color.y, entity.eyebrow_color.z, 1}
+                    )
+                }
+                if eyes != nil {
+                    push_mesh(
+                        &memory.render_group,
+                        eyes,
+                        .Mesh,
+                        translation = entity.position,
+                        rotation = entity.rotation,
+                        scale = entity.scale,
+                        animator = animator,
+                    )
+                }
+            }
         }
 
         if .Animated in entity.tags {
