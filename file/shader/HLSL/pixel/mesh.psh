@@ -1,5 +1,7 @@
 #include "common.hlsli"
 
+static const int GLOSS_EXPONENT = 50;
+
 struct VS_OUT {
     float4 sv_position: SV_POSITION;
     float3 position:    POSITION;
@@ -45,8 +47,8 @@ float4 main(VS_OUT vout): SV_TARGET {
     // float3 f_spec = F * specular_brdf(alpha_sq, n_dot_h, n_dot_l, n_dot_v);
 
     float diff = diffuse * n_dot_l;
-    float3 reflection = reflect(light_direction, n);
-    float spec = (1 - roughness) * pow(max(dot(v, reflection), 0), 5);
+    float3 half_vector = normalize(v - light_direction);
+    float spec = (1 - roughness) * pow(max(dot(n, half_vector), 0), GLOSS_EXPONENT);
 
     float4 texture_color = float4(1.0f, 1.0f, 1.0f, 1.0f);
     if (color_texture_index > 0) {
