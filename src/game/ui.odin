@@ -82,6 +82,7 @@ UI_Element :: struct {
     hovered: bool,
     clicked: bool,
     dragged: bool,
+    animate: bool,
 }
 
 UI_Context :: struct {
@@ -229,7 +230,7 @@ create_ui_element :: proc(
                 element.dragged = false
             }
         }
-        element.clicked = element.hovered && ui_context.input.mouse.left_click.just_pressed
+        element.clicked = element.hovered && input.mouse.left_click.just_pressed
     }
 
     return element
@@ -474,12 +475,14 @@ UI_Slider :: proc(name: string, color: [4]f32, width: f32 = 128, height: f32 = 1
     )
 
     if element.hovered || element.dragged {
+        element.animate = true
         element.t += ui_context.delta_time
         if element.t >= 1 {
             element.t = 1
         }
     }
     else {
+        element.animate = false
         element.t = 0
     }
 
@@ -547,7 +550,6 @@ UI_Dropdown :: proc(
     flags: UI_Flags = {},
     draw: UI_Draw_Flags = {.Rect}
 ) {
-
     arrow_name := fmt.tprintf("%s.arrow", name)
     arrow := create_ui_element(
         arrow_name,
@@ -571,6 +573,19 @@ UI_Dropdown :: proc(
         alignments = alignments,
         pad = pad,
     )
+
+    if element.clicked {
+        element.active = !element.active
+        element.animate = true
+    }
+
+    if element.animate {
+        element.t += ui_context.delta_time
+        if element.t >= 1 {
+            element.t = 0
+            element.animate = false
+        }
+    }
 }
 
 compute_layout :: proc() {
@@ -685,12 +700,22 @@ update_ui :: proc(memory: ^Game_Memory) {
         }
 
         if .Dropdown in element.draw_flags {
-            // push_rect(
-            //     render_group,
-            //     position.x, position.y,
-            //     element.sizes.x.value, element.sizes.y.value,
-            //     ui_context.asset_manager.catalog.system.textures[1]
-            // )
+            active_points := [3][2]f32{
+                {element.position.x, element.position.y + 8},
+                {element.position.x + 16, element.position.y + 8},
+                {element.position.x + 8, element.position.y + 16}
+            }
+            inactive_points := [3][2]f32{
+                {element.position.x, element.position.y},
+                {element.position.x + 8, element.position.y + 8},
+                {element.position.x + 8, element.position.y + 16}
+            }
+
+            if element.hovered {
+                
+            }
+
+            push_triangle(render_group, p0, p1, p2)
         }
 
         element, element.next = element.next, nil
