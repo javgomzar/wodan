@@ -8,18 +8,19 @@ import "core:reflect"
 import "core:strings"
 import "base:runtime"
 import "core:container/pool"
+import "core:container/queue"
 import "../ass"
 import "../common"
 
 
-UI_Alignment :: enum {
+UI_Alignment :: enum u8 {
     Free,
     Min,
     Center,
     Max,
 }
 
-UI_Size_Type :: enum {
+UI_Size_Type :: enum u8 {
     Zero,
     Pixels,
     Text,
@@ -33,13 +34,15 @@ UI_Size :: struct {
     value: f32,
 }
 
-UI_Flag :: enum {
-    Drag,
+UI_Flag :: enum u8 {
+    Animate,
+    Move_When_Dragged,
+    Activate_When_Clicked,
 }
 
 UI_Flags :: bit_set[UI_Flag]
 
-UI_Draw_Flag :: enum {
+UI_Draw_Flag :: enum u8 {
     Rect,
     Text,
     Fillbar,
@@ -51,15 +54,15 @@ UI_Draw_Flag :: enum {
 UI_Draw_Flags :: bit_set[UI_Draw_Flag]
 
 UI_Element :: struct {
-    name:       string,
-    flags:      UI_Flags,
-    draw_flags: UI_Draw_Flags,
-    sizes:      [2]UI_Size,
-    alignments: [2]UI_Alignment,
-    last_frame: u64,
+    name:        string,
+    flags:       UI_Flags,
+    draw_flags:  UI_Draw_Flags,
+    sizes:       [2]UI_Size,
+    alignments:  [2]UI_Alignment,
+    last_frame:  u64,
 
-    relative_position: [2]f32,
-    position:          [2]f32,
+    relative:    [2]f32,
+    position:    [2]f32,
     
     parent:      ^UI_Element,
     first_child: ^UI_Element,
@@ -68,21 +71,22 @@ UI_Element :: struct {
     next:        ^UI_Element,
     link:        ^UI_Element,
     
-    text:      string,
-    font:      ^ass.Font,
-    points:    f32,
+    text:        string,
+    font:        ^ass.Font,
+    points:      f32,
     
     pad:         [2]f32,
     value:       f32,
-    t:           f32,
     color:       [4]f32,
     drag_offset: [2]f32,
 
-    active:  bool,
-    hovered: bool,
-    clicked: bool,
-    dragged: bool,
-    animate: bool,
+    t:           f32,
+    duration:    f32,
+
+    active:      bool,
+    hovered:     bool,
+    clicked:     bool,
+    dragged:     bool,
 }
 
 UI_Context :: struct {
@@ -131,6 +135,7 @@ create_ui_element :: proc(
     if !ok {
         element = pool.get(&ui_context.pool)
         element.name = strings.clone(name)
+        element.t = 0
         ui_context.elements[element.name] = element
     }
     element.last_frame = ui_context.frame
@@ -139,7 +144,7 @@ create_ui_element :: proc(
     element.pad = pad
     element.parent = ui_context.root
     element.color = color
-    element.flags = flags
+    element.flags += flags
     element.draw_flags = draw
     element.previous = ui_context.last
     if ui_context.last != nil do ui_context.last.next = element
@@ -172,6 +177,7 @@ create_ui_element :: proc(
 
         previous_child: ^UI_Element
         for child in children {
+            if child == nil do continue
             child.parent = element
             if previous_child != nil do previous_child.brother = child
             previous_child = child
@@ -184,7 +190,7 @@ create_ui_element :: proc(
                 }
                 else if size.type == .Sum_Children {
                     size.value += pad[axis]
-                    child.relative_position[axis] = size.value
+                    child.relative[axis] = size.value
                     size.value += child_size.value
                 }
             }
@@ -208,6 +214,7 @@ create_ui_element :: proc(
         }
     }
 
+    // Input interaction setting flags
     if ok {
         input := ui_context.input
         element.hovered = common.cursor_is_in_rect(
@@ -216,21 +223,26 @@ create_ui_element :: proc(
             element.sizes.x.value, element.sizes.y.value,
         )
 
-        if element.clicked && input.mouse.left_click.is_down {
-            element.dragged = true
-            element.drag_offset = element.relative_position - input.mouse.last_cursor
+        if element.clicked {
+            if input.mouse.left_click.is_down {
+                element.dragged = true
+            }
         }
+
         if element.dragged {
             if input.mouse.left_click.is_down {
-                if .Drag in flags {
-                    element.relative_position = input.mouse.cursor + element.drag_offset
+                element.drag_offset = element.relative - input.mouse.last_cursor
+                if .Move_When_Dragged in element.flags {
+                    element.relative = input.mouse.cursor + element.drag_offset
                 }
             }
-            else {
-                element.dragged = false
-            }
+            else do element.dragged = false
         }
         element.clicked = element.hovered && input.mouse.left_click.just_pressed
+
+        if element.clicked && ({.Activate_When_Clicked} <= element.flags) {
+            element.active = !element.active
+        }
     }
 
     return element
@@ -254,14 +266,11 @@ UI_Checkbox :: proc(
         pad = {0, 0},
         color = {0.25, 0.25, 0.25, 1},
         draw = {.Rect, .Checkbox},
+        flags = {.Activate_When_Clicked}
     )
 
     if element.hovered {
         element.color = {0.4, 0.4, 0.4, 1}
-    }
-
-    if element.clicked {
-        element.active = !element.active
     }
 
     return element
@@ -371,11 +380,11 @@ UI_Table_elements :: proc(
                 advance := axis == 0 ? col_widths[j] : row_heights[i]
                 #partial switch alignment {
                     case .Min:
-                        element.relative_position[axis] = pointer[axis]
+                        element.relative[axis] = pointer[axis]
                     case .Center:
-                        element.relative_position[axis] = pointer[axis] + 0.5 * (advance - element.sizes[axis].value)
+                        element.relative[axis] = pointer[axis] + 0.5 * (advance - element.sizes[axis].value)
                     case .Max:
-                        element.relative_position[axis] = pointer[axis] + advance - element.sizes[axis].value
+                        element.relative[axis] = pointer[axis] + advance - element.sizes[axis].value
                 }
                 alignment = .Free
             }
@@ -470,24 +479,25 @@ UI_Slider :: proc(name: string, color: [4]f32, width: f32 = 128, height: f32 = 1
         {{.Pixels, width}, {.Pixels, height}},
         alignments = {.Center, .Center},
         color = color,
-        flags = {.Drag},
+        flags = {.Move_When_Dragged},
         draw = {.Fillbar, .Slider}
     )
 
     if element.hovered || element.dragged {
-        element.animate = true
+        element.flags += {.Animate}
         element.t += ui_context.delta_time
         if element.t >= 1 {
             element.t = 1
         }
     }
     else {
-        element.animate = false
+        element.flags -= {.Animate}
         element.t = 0
     }
 
     if element.dragged {
-        element.value = clamp((ui_context.input.mouse.cursor.x - element.position.x) / width, 0, 1)
+        cursor := ui_context.input.mouse.cursor.x
+        element.value = clamp((cursor - element.position.x) / width, 0, 1)
     }
 
     return element
@@ -510,22 +520,25 @@ UI_Animator :: proc(name: string, entity: ^Entity) {
     animation_name := fmt.tprintf("%s.animation", name)
     first_row := UI_Row(first_row_name, checkbox, UI_Text(animation_name, ass.str_id(&id)), alignments = {.Min, .Center})
 
-    debug_name := fmt.tprintf("%s.debug", name)
-    debug_checkbox := UI_Checkbox(debug_name)
-    if debug_checkbox.active {
-        push_debug_skeleton(ui_context.render_group, entity.position, animator.skeleton, animator.poses)
-    }
+    last_row: ^UI_Element = nil
+    if animator.skeleton != nil {
+        debug_name := fmt.tprintf("%s.debug", name)
+        debug_checkbox := UI_Checkbox(debug_name)
+        if debug_checkbox.active {
+            push_debug_skeleton(ui_context.render_group, entity.position, animator.skeleton, animator.poses)
+        }
 
-    last_row_name := fmt.tprintf("%s.last_row", name)
-    debug_text_name := fmt.tprintf("%s.debug_text", name)
-    last_row := UI_Row(last_row_name, debug_checkbox, UI_Text(debug_text_name, "Skeleton"), alignments = {.Min, .Center})
+        last_row_name := fmt.tprintf("%s.debug_row", name)
+        debug_text_name := fmt.tprintf("%s.debug_text", name)
+        last_row = UI_Row(last_row_name, debug_checkbox, UI_Text(debug_text_name, "Skeleton"), alignments = {.Min, .Center})
+    }
 
     slider_name := fmt.tprintf("%s.slider", name)
     slider := UI_Slider(slider_name, Color[.Red])
     if slider.dragged {
         animator.time = slider.value * animation.duration
     }
-    else {
+    else if animation.duration > 0 {
         slider.value = animator.time / animation.duration
     }
 
@@ -541,6 +554,7 @@ UI_Animator :: proc(name: string, entity: ^Entity) {
     )
 }
 
+DROPDOWN_SIZE: f32 : 16
 UI_Dropdown :: proc(
     name: string,
     text: string,
@@ -553,14 +567,32 @@ UI_Dropdown :: proc(
     arrow_name := fmt.tprintf("%s.arrow", name)
     arrow := create_ui_element(
         arrow_name,
-        {{.Pixels, 16}, {.Pixels, 16}},
-        color = Color[.Magenta],
-        draw = {.Dropdown}
+        {{.Pixels, DROPDOWN_SIZE}, {.Pixels, DROPDOWN_SIZE}},
+        color = Color[.White],
+        draw = {.Dropdown},
     )
 
     row_name := fmt.tprintf("%s.row", name)
     text_name := fmt.tprintf("%s.text")
-    row := UI_Row(row_name, arrow, UI_Text(text_name, text))
+    text := UI_Text(text_name, text)
+    row := UI_Row(row_name, arrow, text, flags = {.Move_When_Dragged})
+    if row.hovered {
+        text.color = Color[.Yellow]
+    }
+
+    if row.clicked {
+        arrow.active = !arrow.active
+        arrow.t = 0
+        arrow.flags += {.Animate}
+    }
+
+    if .Animate in arrow.flags {
+        arrow.t += ui_context.delta_time
+        if arrow.t >= 1 {
+            arrow.t = 1
+            arrow.flags -= {.Animate}
+        }
+    }
 
     children := make([]^UI_Element, len(elements) + 1, context.temp_allocator)
     children[0] = row
@@ -572,40 +604,8 @@ UI_Dropdown :: proc(
         ..children,
         alignments = alignments,
         pad = pad,
+        flags = {.Activate_When_Clicked}
     )
-
-    if element.clicked {
-        element.active = !element.active
-        element.animate = true
-    }
-
-    if element.animate {
-        element.t += ui_context.delta_time
-        if element.t >= 1 {
-            element.t = 0
-            element.animate = false
-        }
-    }
-}
-
-compute_layout :: proc() {
-    element := ui_context.root.next
-    for element != nil {
-        for alignment, axis in element.alignments {
-            if element.parent.sizes[axis].type != .Sum_Children && alignment != .Free {
-                #partial switch alignment {
-                    case .Min:
-                        element.relative_position[axis] = element.parent.pad[axis]
-                    case .Max:
-                        element.relative_position[axis] = element.parent.sizes[axis].value - element.sizes[axis].value - element.parent.pad[axis]
-                    case .Center:
-                        element.relative_position[axis] = 0.5 * (element.parent.sizes[axis].value - element.sizes[axis].value)
-                }
-            }
-        }
-
-        element = element.next
-    }
 }
 
 update_ui :: proc(memory: ^Game_Memory) {
@@ -638,9 +638,31 @@ update_ui :: proc(memory: ^Game_Memory) {
     entity := &memory.entity_manager.entities[2]
     UI_Animator("test_animator", entity)
 
-    UI_Dropdown("test_dropdown", "Dropdown", alignments = {.Max, .Center})
+    UI_Dropdown("test_dropdown", "Dropdown", 
+        UI_Text("test_string_1", "Hola"),
+        UI_Text("test_string_2", "que"),
+        UI_Text("test_string_3", "tal"),
+        alignments = {.Max, .Center}
+    )
 
-    compute_layout()
+    // Compute layout
+    element := ui_context.root.next
+    for element != nil {
+        for alignment, axis in element.alignments {
+            if element.parent.sizes[axis].type != .Sum_Children && alignment != .Free {
+                #partial switch alignment {
+                    case .Min:
+                        element.relative[axis] = element.parent.pad[axis]
+                    case .Max:
+                        element.relative[axis] = element.parent.sizes[axis].value - element.sizes[axis].value - element.parent.pad[axis]
+                    case .Center:
+                        element.relative[axis] = 0.5 * (element.parent.sizes[axis].value - element.sizes[axis].value)
+                }
+            }
+        }
+
+        element = element.next
+    }
 
     // Prune stale elements
     for name, element in ui_context.elements {
@@ -649,13 +671,12 @@ update_ui :: proc(memory: ^Game_Memory) {
         }
     }
 
-    // Render elements
-    element := ui_context.root
+    element = ui_context.root
     for element != nil {
-        position: [2]f32 = element.relative_position
+        position: [2]f32 = element.relative
         parent := element.parent
         for parent != nil {
-            position += parent.relative_position
+            position += parent.relative
             parent = parent.parent
         }
         element.position = position
@@ -700,22 +721,25 @@ update_ui :: proc(memory: ^Game_Memory) {
         }
 
         if .Dropdown in element.draw_flags {
-            active_points := [3][2]f32{
-                {element.position.x, element.position.y + 8},
-                {element.position.x + 16, element.position.y + 8},
-                {element.position.x + 8, element.position.y + 16}
+            target_angle: f32 = element.active ? math.TAU / 4 : 0
+            angle := target_angle
+            if .Animate in element.flags {
+                exp_t := math.exp(-10*element.t)
+                angle = math.TAU / 4 * (element.active ? 1 - exp_t : exp_t)
             }
-            inactive_points := [3][2]f32{
-                {element.position.x, element.position.y},
-                {element.position.x + 8, element.position.y + 8},
-                {element.position.x + 8, element.position.y + 16}
-            }
-
-            if element.hovered {
-                
+            rotation := matrix[2, 2]f32 {
+                math.cos(angle),-math.sin(angle),
+                math.sin(angle), math.cos(angle),
             }
 
-            push_triangle(render_group, p0, p1, p2)
+            center: [2]f32 = 0.5 * {DROPDOWN_SIZE, DROPDOWN_SIZE}
+            push_triangle(
+                render_group,
+                element.position + center + 0.5 * DROPDOWN_SIZE * (rotation * [2]f32{0,-1}),
+                element.position + center + 0.5 * DROPDOWN_SIZE * (rotation * [2]f32{1, 0}),
+                element.position + center + 0.5 * DROPDOWN_SIZE * (rotation * [2]f32{0, 1}),
+                color = element.color
+            )
         }
 
         element, element.next = element.next, nil
