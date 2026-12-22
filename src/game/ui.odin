@@ -118,6 +118,64 @@ reload_ui_context :: proc(memory: ^Game_Memory) {
     ui_context = &memory.ui_context
 }
 
+add_ui_children :: proc(element: ^UI_Element, children: ..^UI_Element) {
+    last_child: ^UI_Element = element.first_child
+    for last_child != nil && last_child.brother != nil {
+        last_child = last_child.brother
+    }
+    previous_child: ^UI_Element = last_child
+    for child in children {
+        if child == nil do continue
+        if element.first_child == nil do element.first_child = child
+        child.parent = element
+        if previous_child != nil do previous_child.brother = child
+        previous_child = child
+    }
+
+    for &size, axis in element.sizes {
+        if size.type == .Sum_Children {
+            size.value = 0
+        }
+    }
+
+    dependent_children: bool
+    child := element.first_child
+    for child != nil {
+        for &size, axis in element.sizes {
+            child_size := child.sizes[axis]
+            if child_size.type == .Fraction_Parent do dependent_children = true
+            else if size.type == .Max_Children {
+                size.value = max(size.value, child_size.value + 2*element.pad[axis])
+            }
+            else if size.type == .Sum_Children {
+                size.value += element.pad[axis]
+                child.relative[axis] = size.value
+                size.value += child_size.value
+            }
+        }
+        child = child.brother
+    }
+
+    for &size, axis in element.sizes {
+        if size.type == .Sum_Children {
+            size.value += element.pad[axis]
+        }
+    }
+
+    if dependent_children {
+        child = element.first_child
+        for child != nil {
+            for size, axis in element.sizes {
+                child_size := child.sizes[axis]
+                if child_size.type == .Fraction_Parent {
+                    child.sizes[axis].value *= size.value
+                }
+            }
+            child = child.brother
+        }
+    }
+}
+
 create_ui_element :: proc(
     name:       string,
     sizes:      [2]UI_Size,
@@ -143,10 +201,13 @@ create_ui_element :: proc(
     element.alignments = alignments
     element.pad = pad
     element.parent = ui_context.root
+    element.first_child = nil
+    element.next = nil
+    element.brother = nil
+    element.previous = ui_context.last
     element.color = color
     element.flags += flags
     element.draw_flags = draw
-    element.previous = ui_context.last
     if ui_context.last != nil do ui_context.last.next = element
     ui_context.last = element
 
@@ -172,49 +233,10 @@ create_ui_element :: proc(
     }
 
     if len(children) > 0 {
-        element.first_child = children[0]
-        dependent_children: bool
-
-        previous_child: ^UI_Element
-        for child in children {
-            if child == nil do continue
-            child.parent = element
-            if previous_child != nil do previous_child.brother = child
-            previous_child = child
-
-            for &size, axis in element.sizes {
-                child_size := child.sizes[axis]
-                if child_size.type == .Fraction_Parent do dependent_children = true
-                else if size.type == .Max_Children {
-                    size.value = max(size.value, child_size.value + 2*pad[axis])
-                }
-                else if size.type == .Sum_Children {
-                    size.value += pad[axis]
-                    child.relative[axis] = size.value
-                    size.value += child_size.value
-                }
-            }
-        }
-
-        for &size, axis in element.sizes {
-            if size.type == .Sum_Children {
-                size.value += pad[axis]
-            }
-        }
-
-        if dependent_children {
-            for child in children {
-                for size, axis in element.sizes {
-                    child_size := child.sizes[axis]
-                    if child_size.type == .Fraction_Parent {
-                        child.sizes[axis].value *= size.value
-                    }
-                }
-            }
-        }
+        add_ui_children(element, ..children)
     }
 
-    // Input interaction setting flags
+    // Input interaction
     if ok {
         input := ui_context.input
         element.hovered = common.cursor_is_in_rect(
@@ -558,12 +580,11 @@ DROPDOWN_SIZE: f32 : 16
 UI_Dropdown :: proc(
     name: string,
     text: string,
-    elements: ..^UI_Element,
     alignments: [2]UI_Alignment = {.Center, .Center},
     pad: [2]f32 = {10, 10},
     flags: UI_Flags = {},
     draw: UI_Draw_Flags = {.Rect}
-) {
+) -> ^UI_Element {
     arrow_name := fmt.tprintf("%s.arrow", name)
     arrow := create_ui_element(
         arrow_name,
@@ -573,15 +594,19 @@ UI_Dropdown :: proc(
     )
 
     row_name := fmt.tprintf("%s.row", name)
-    text_name := fmt.tprintf("%s.text")
+    text_name := fmt.tprintf("%s.text", name)
     text := UI_Text(text_name, text)
-    row := UI_Row(row_name, arrow, text, flags = {.Move_When_Dragged})
+    row := UI_Row(row_name, arrow, text, flags = {.Move_When_Dragged}, pad = {0, 0})
     if row.hovered {
         text.color = Color[.Yellow]
     }
 
+    col_name := fmt.tprintf("%s.col", name)
+    col := UI_Column(col_name, row, alignments = alignments)
+
     if row.clicked {
         arrow.active = !arrow.active
+        col.active = !col.active
         arrow.t = 0
         arrow.flags += {.Animate}
     }
@@ -594,18 +619,7 @@ UI_Dropdown :: proc(
         }
     }
 
-    children := make([]^UI_Element, len(elements) + 1, context.temp_allocator)
-    children[0] = row
-    copy(children[1:], elements)
-    
-    element := create_ui_element(
-        name,
-        {{.Max_Children, 0}, {.Sum_Children, 0}},
-        ..children,
-        alignments = alignments,
-        pad = pad,
-        flags = {.Activate_When_Clicked}
-    )
+    return col
 }
 
 update_ui :: proc(memory: ^Game_Memory) {
@@ -638,12 +652,14 @@ update_ui :: proc(memory: ^Game_Memory) {
     entity := &memory.entity_manager.entities[2]
     UI_Animator("test_animator", entity)
 
-    UI_Dropdown("test_dropdown", "Dropdown", 
-        UI_Text("test_string_1", "Hola"),
-        UI_Text("test_string_2", "que"),
-        UI_Text("test_string_3", "tal"),
-        alignments = {.Max, .Center}
-    )
+    dropdown := UI_Dropdown("test_dropdown", "Dropdown", alignments = {.Max, .Center})
+    if dropdown.active {
+        add_ui_children(dropdown,
+            UI_Text("test_string_1", "Hola"),
+            UI_Text("test_string_2", "que"),
+            UI_Text("test_string_3", "tal"),
+        )
+    }
 
     // Compute layout
     element := ui_context.root.next
@@ -732,7 +748,7 @@ update_ui :: proc(memory: ^Game_Memory) {
                 math.sin(angle), math.cos(angle),
             }
 
-            center: [2]f32 = 0.5 * {DROPDOWN_SIZE, DROPDOWN_SIZE}
+            center: [2]f32 = {0.2 * DROPDOWN_SIZE, 0.5 * DROPDOWN_SIZE}
             push_triangle(
                 render_group,
                 element.position + center + 0.5 * DROPDOWN_SIZE * (rotation * [2]f32{0,-1}),
