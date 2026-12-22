@@ -32,8 +32,8 @@ create_window :: proc(width: u32, height: u32) -> w32.HWND {
         cbWndExtra = 0,
         hInstance = instance,
         lpszClassName = wclassname,
+        hCursor = w32.LoadCursorA(nil, w32.IDC_ARROW),
         // hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_WIN32PLATFORMLAYER)),
-        // hCursor = LoadCursor(nullptr, IDC_ARROW),
         // hbrBackground = (HBRUSH)(COLOR_WINDOW + 1),
         // lpszMenuName = 0, // MAKEINTRESOURCEW(IDC_TESTPROJECT),
         // hIconSm = LoadIcon(wcex.hInstance, MAKEINTRESOURCE(IDI_SMALL))
