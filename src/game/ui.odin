@@ -577,6 +577,19 @@ UI_Animator :: proc(name: string, entity: ^Entity) {
 }
 
 DROPDOWN_SIZE: f32 : 16
+/*
+Example of use:
+```odin
+dropdown := UI_Dropdown("test_dropdown", "Dropdown")
+if dropdown.active {
+    add_ui_children(dropdown,
+        UI_Text("test_string_1", "This is"),
+        UI_Text("test_string_2", "a test"),
+        UI_Text("test_string_3", "dropdown"),
+    )
+}
+```
+*/
 UI_Dropdown :: proc(
     name: string,
     text: string,
@@ -601,8 +614,7 @@ UI_Dropdown :: proc(
         text.color = Color[.Yellow]
     }
 
-    col_name := fmt.tprintf("%s.col", name)
-    col := UI_Column(col_name, row, alignments = alignments)
+    col := UI_Column(name, row, alignments = alignments)
 
     if row.clicked {
         arrow.active = !arrow.active
@@ -651,15 +663,6 @@ update_ui :: proc(memory: ^Game_Memory) {
     }
     entity := &memory.entity_manager.entities[2]
     UI_Animator("test_animator", entity)
-
-    dropdown := UI_Dropdown("test_dropdown", "Dropdown", alignments = {.Max, .Center})
-    if dropdown.active {
-        add_ui_children(dropdown,
-            UI_Text("test_string_1", "Hola"),
-            UI_Text("test_string_2", "que"),
-            UI_Text("test_string_3", "tal"),
-        )
-    }
 
     // Compute layout
     element := ui_context.root.next
