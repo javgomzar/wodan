@@ -80,6 +80,36 @@ log_level_string :: proc(level: log.Level) -> string {
     return "?INVALID"
 }
 
+game_log :: proc(data: rawptr, level: log.Level, text: string, options: log.Options, location := #caller_location) {
+    log_data := (^Log_Data)(data)
+    
+    now := time.now()
+
+    year, month, day := time.date(now)
+    hour, minute, second := time.clock(now)
+
+    date_time := fmt.tprintf("%d-%02d-%02d %02d:%02d:%02d ", year, month, day, hour, minute, second)
+    wdate_time := w32.utf8_to_wstring(date_time)
+    
+    result := w32.SetConsoleTextAttribute(log_data.console, w32.FOREGROUND_RED | w32.FOREGROUND_GREEN | w32.FOREGROUND_BLUE)
+    result = w32.WriteConsoleW(log_data.console, rawptr(wdate_time), 22, nil, nil)
+
+    w32.SetConsoleTextAttribute(log_data.console, log_level_color(level))
+    wlevel := w32.utf8_to_wstring(log_level_string(level))
+    result = w32.WriteConsoleW(log_data.console, rawptr(wlevel), 8, nil, nil)
+
+    result = w32.SetConsoleTextAttribute(log_data.console, w32.FOREGROUND_RED | w32.FOREGROUND_GREEN | w32.FOREGROUND_BLUE)
+    wmessage := w32.utf8_to_wstring(text)
+    result = w32.WriteConsoleW(log_data.console, rawptr(wmessage), u32(len(text)), nil, nil)
+
+    wline_break := w32.utf8_to_wstring("\n")
+    result = w32.WriteConsoleW(log_data.console, rawptr(wline_break), 1, nil, nil)
+
+    if level == .Fatal {
+        os.exit(1)
+    }
+}
+
 get_process_memory :: proc() -> (u64, bool) {
     GetProcessMemoryInfo_Proc :: proc "stdcall" (
         w32.HANDLE,
@@ -112,6 +142,39 @@ get_process_memory :: proc() -> (u64, bool) {
     }
 
     return counters[2], true
+}
+
+Full_Screen_State :: struct {
+    placement: w32.WINDOWPLACEMENT,
+    active: bool,
+}
+
+toggle_full_screen :: proc(window: w32.HWND, state: ^Full_Screen_State) {
+    if !state.active {
+        monitor_info: w32.MONITORINFO = { cbSize = size_of(w32.MONITORINFO) }
+        if !w32.GetWindowPlacement(window, &state.placement) {
+            log.error("Failed to get window placement when activating full screen.")
+            return
+        }
+        if !w32.GetMonitorInfoW(w32.MonitorFromWindow(window, .MONITOR_DEFAULTTOPRIMARY), &monitor_info) {
+            log.error("Failed to get monitor info when activating full screen.")
+            return
+        }
+        w32.SetWindowPos(
+            window,
+            w32.HWND_TOP,
+            monitor_info.rcMonitor.left, monitor_info.rcMonitor.top,
+            monitor_info.rcMonitor.right - monitor_info.rcMonitor.left,
+            monitor_info.rcMonitor.bottom - monitor_info.rcMonitor.top,
+            w32.SWP_NOOWNERZORDER | w32.SWP_FRAMECHANGED
+        )
+    }
+    else {
+        w32.SetWindowPlacement(window, &state.placement)
+        w32.SetWindowPos(window, nil, 0, 0, 0, 0,
+            w32.SWP_NOMOVE | w32.SWP_NOSIZE | w32.SWP_NOZORDER | w32.SWP_NOOWNERZORDER | w32.SWP_FRAMECHANGED)
+    }
+    state.active = !state.active
 }
 
 process_messages :: proc(window: w32.HWND, input: ^Input_Context) {
@@ -398,36 +461,6 @@ process_messages :: proc(window: w32.HWND, input: ^Input_Context) {
                 w32.TranslateMessage(&msg)
                 w32.DispatchMessageW(&msg)
         }
-    }
-}
-
-game_log :: proc(data: rawptr, level: log.Level, text: string, options: log.Options, location := #caller_location) {
-    log_data := (^Log_Data)(data)
-    
-    now := time.now()
-
-    year, month, day := time.date(now)
-    hour, minute, second := time.clock(now)
-
-    date_time := fmt.tprintf("%d-%02d-%02d %02d:%02d:%02d ", year, month, day, hour, minute, second)
-    wdate_time := w32.utf8_to_wstring(date_time)
-    
-    result := w32.SetConsoleTextAttribute(log_data.console, w32.FOREGROUND_RED | w32.FOREGROUND_GREEN | w32.FOREGROUND_BLUE)
-    result = w32.WriteConsoleW(log_data.console, rawptr(wdate_time), 22, nil, nil)
-
-    w32.SetConsoleTextAttribute(log_data.console, log_level_color(level))
-    wlevel := w32.utf8_to_wstring(log_level_string(level))
-    result = w32.WriteConsoleW(log_data.console, rawptr(wlevel), 8, nil, nil)
-
-    result = w32.SetConsoleTextAttribute(log_data.console, w32.FOREGROUND_RED | w32.FOREGROUND_GREEN | w32.FOREGROUND_BLUE)
-    wmessage := w32.utf8_to_wstring(text)
-    result = w32.WriteConsoleW(log_data.console, rawptr(wmessage), u32(len(text)), nil, nil)
-
-    wline_break := w32.utf8_to_wstring("\n")
-    result = w32.WriteConsoleW(log_data.console, rawptr(wline_break), 1, nil, nil)
-
-    if level == .Fatal {
-        os.exit(1) 
     }
 }
 

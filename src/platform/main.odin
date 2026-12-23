@@ -10,6 +10,7 @@ import "../common"
 
 
 memory: game.Game_Memory
+full_screen_state: common.Full_Screen_State
 
 win_proc :: proc "stdcall" (window: w32.HWND, message: w32.UINT, wparam: w32.WPARAM, lparam: w32.LPARAM) -> w32.LRESULT {
     switch message {
@@ -64,12 +65,14 @@ create_window :: proc(width: u32, height: u32) -> w32.HWND {
     window_height := (w32.INT)(height)
 
     // This code starts the window centered
-    X := (screen_width / 2) - (window_width / 2)
-    Y := (screen_height / 2) - (window_height / 2)
+    x := (screen_width / 2) - (window_width / 2)
+    y := (screen_height / 2) - (window_height / 2)
 
-    Result: w32.BOOL = w32.MoveWindow(window, X, Y, window_width, window_height, w32.FALSE)
-    Result = w32.ShowWindow(window, nCmdShow)
-    Result = w32.UpdateWindow(window)
+    result: w32.BOOL = w32.MoveWindow(window, x, y, window_width, window_height, w32.FALSE)
+    result = w32.ShowWindow(window, nCmdShow)
+    result = w32.UpdateWindow(window)
+
+    full_screen_state.placement = { length = size_of(w32.WINDOWPLACEMENT) }
 
     return window
 }
@@ -125,6 +128,10 @@ main :: proc() {
         common.process_messages(window, input)
 
         if input.keyboard.key[.Alt].is_down && input.keyboard.key[.F4].is_down do break
+
+        if input.keyboard.key[.F11].just_pressed {
+            common.toggle_full_screen(window, &full_screen_state)
+        }
 
         game.update_if_newer_code(&memory)
         game.handle_resize(&memory.renderer, &memory.render_group)

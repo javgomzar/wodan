@@ -11,7 +11,7 @@ import "../common"
 
 when ODIN_OS == .Windows {
 
-N_BACK_BUFFERS  :: 3
+N_BACK_BUFFERS  :: 2
 N_MSAA_SAMPLES  :: 8
 
 D3D12_Frame_Context :: struct {
@@ -32,16 +32,29 @@ D3D12_get_primitive_topology :: proc(primitive: ass.Topology) -> d3d12.PRIMITIVE
     return .POINTLIST
 }
 
+create_resource :: proc(
+    device: ^d3d12.IDevice,
+    heap_type: d3d12.HEAP_TYPE,
+    desc: ^d3d12.RESOURCE_DESC,
+    state: d3d12.RESOURCE_STATES,
+    clear: ^d3d12.CLEAR_VALUE = nil,
+) -> (resource: ^d3d12.IResource)
+{
+    heap := d3d12.HEAP_PROPERTIES{ Type = heap_type }
+    hr := device->CreateCommittedResource(
+        &heap,
+        {},
+        desc,
+        state,
+        clear,
+        d3d12.IResource_UUID, (^rawptr)(&resource)
+    )
+    if hr < 0 do log.fatal("D3D12 failed creating resource.")
+    return
+}
+
 create_buffer :: proc(device: ^d3d12.IDevice, size: u32, type: d3d12.HEAP_TYPE) -> ^d3d12.IResource {
     assert(size > 0)
-
-    properties := d3d12.HEAP_PROPERTIES{
-        Type = type,
-        CPUPageProperty = .UNKNOWN,
-        MemoryPoolPreference = .UNKNOWN,
-        CreationNodeMask = 1,
-        VisibleNodeMask = 1,
-    }
 
     resource_desc := d3d12.RESOURCE_DESC{
         Dimension = .BUFFER,
@@ -59,20 +72,12 @@ create_buffer :: proc(device: ^d3d12.IDevice, size: u32, type: d3d12.HEAP_TYPE) 
         Flags = {},
     }
 
-    state: d3d12.RESOURCE_STATE
-    buffer: ^d3d12.IResource
-    hr := device->CreateCommittedResource(
-        &properties, 
-        {}, 
-        &resource_desc, 
-        {}, 
-        nil, 
-        d3d12.IResource_UUID, 
-        (^rawptr)(&buffer)
-    )
-    if hr < 0 do log.fatal("Failed to create D3D12 generic buffer")
-
-    return buffer
+    state: d3d12.RESOURCE_STATES
+    #partial switch type {
+        case .UPLOAD:   state = d3d12.RESOURCE_STATE_GENERIC_READ
+        case .READBACK: state = {.COPY_DEST}
+    }
+    return create_resource(device, type, &resource_desc, state)
 }
 
 create_mapped_buffer :: proc(device: ^d3d12.IDevice, size: u32) -> (^d3d12.IResource, rawptr) {
@@ -98,6 +103,124 @@ create_static_buffer :: proc(renderer: ^Renderer_Context, data: $T/[]$E) -> ^d3d
     upload_buffer := create_and_upload_buffer(renderer.device, data)
     renderer.command_list->CopyBufferRegion(result, 0, upload_buffer, 0, u64(size))
     return result
+}
+
+create_structured_buffer :: proc(
+    renderer: ^Renderer_Context,
+    array: $T/[]$E,
+    srv_handle: ^d3d12.CPU_DESCRIPTOR_HANDLE
+) -> ^d3d12.IResource {
+    buffer := create_static_buffer(renderer, array)
+    srv_desc := d3d12.SHADER_RESOURCE_VIEW_DESC{
+        Format = .UNKNOWN,
+        ViewDimension = .BUFFER,
+        Shader4ComponentMapping = d3d12.DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Buffer = {
+            StructureByteStride = size_of(E),
+            FirstElement = 0,
+            NumElements = u32(len(array)),
+        }
+    }
+    renderer.device->CreateShaderResourceView(buffer, &srv_desc, srv_handle^)
+    renderer.srv_heap.descriptor_count += 1
+    srv_handle.ptr += uint(renderer.srv_heap.descriptor_size)
+
+    return buffer
+}
+
+create_texture :: proc(
+    renderer: ^Renderer_Context, 
+    texture: ^ass.Texture, 
+    srv_handle: ^d3d12.CPU_DESCRIPTOR_HANDLE,
+) -> d3d12.RESOURCE_BARRIER {
+    format: dxgi.FORMAT
+    switch texture.channels {
+        case 1:    format = .R8_UNORM
+        case 2:    format = .R8G8_UNORM
+        case 3, 4: format = .R8G8B8A8_UNORM
+        case: log.fatal("Invalid channel number.")
+    }
+    desc := d3d12.RESOURCE_DESC{
+        Dimension        = .TEXTURE2D,
+        Width            = u64(texture.width),
+        Height           = u32(texture.height),
+        DepthOrArraySize = 1,
+        MipLevels        = 1,
+        Format           = format,
+        SampleDesc       = {Count = 1},
+    }
+    texture_buffer := create_resource(renderer.device, .DEFAULT, &desc, {.COPY_DEST})
+    
+    upload_buffer_size: u64
+    subresource_footprint: d3d12.PLACED_SUBRESOURCE_FOOTPRINT
+    n_rows: u32
+    dst_pitch: u64
+    renderer.device->GetCopyableFootprints(&desc, 0, 1, 0, &subresource_footprint, &n_rows, &dst_pitch, &upload_buffer_size)
+
+    upload_buffer, mapped_memory := create_mapped_buffer(renderer.device, u32(upload_buffer_size))
+    dst_mem := ([^]byte)(mapped_memory)
+    src_mem := texture.pixels
+    src_pitch := texture.width * texture.channels
+
+    if texture.channels == 3 {
+        for row in 0..<n_rows {
+            row_dst := dst_mem
+            for col in 0..<texture.height {
+                copy(row_dst[:3], src_mem[:3])
+                row_dst[3] = 0xff
+                row_dst = row_dst[4:]
+                src_mem = src_mem[3:]
+            }
+            dst_mem = dst_mem[subresource_footprint.Footprint.RowPitch:]
+        }
+    }
+    else {
+        for row in 0..<n_rows {
+            copy(dst_mem[:dst_pitch], src_mem[:src_pitch])
+            dst_mem = dst_mem[subresource_footprint.Footprint.RowPitch:]
+            src_mem = src_mem[src_pitch:]
+        }
+    }
+
+    upload_buffer->Unmap(0, nil)
+
+    dst := d3d12.TEXTURE_COPY_LOCATION{
+        Type = .SUBRESOURCE_INDEX,
+        pResource = texture_buffer,
+        SubresourceIndex = 0,
+    }
+
+    src := d3d12.TEXTURE_COPY_LOCATION{
+        Type = .PLACED_FOOTPRINT,
+        pResource = upload_buffer,
+        PlacedFootprint = subresource_footprint,
+    }
+
+    renderer.command_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nil)
+
+    srv_desc := d3d12.SHADER_RESOURCE_VIEW_DESC{
+        Format = format,
+        ViewDimension = .TEXTURE2D,
+        Shader4ComponentMapping = d3d12.DEFAULT_SHADER_4_COMPONENT_MAPPING,
+        Texture2D = {
+            MipLevels = 1,
+            MostDetailedMip = 0,
+        },
+    }
+    renderer.device->CreateShaderResourceView(texture_buffer, &srv_desc, srv_handle^)
+    texture.gpu_index = u32(renderer.srv_heap.descriptor_count)
+    srv_handle.ptr += uint(renderer.srv_heap.descriptor_size)
+    renderer.srv_heap.descriptor_count += 1
+
+    return {
+        Type = .TRANSITION,
+        Transition = {
+            pResource = texture_buffer,
+            StateBefore = {.COPY_DEST},
+            StateAfter = {.PIXEL_SHADER_RESOURCE},
+            Subresource = d3d12.RESOURCE_BARRIER_ALL_SUBRESOURCES,
+        },
+    }
 }
 
 RING_BUFFER_SIZE :: 4 * mem.Megabyte
@@ -131,12 +254,73 @@ get_descriptor_heap_element :: proc(heap: ^D3D12_Descriptor_Heap, index: uint) -
     return handle
 }
 
-create_render_target_views :: proc(renderer: ^Renderer_Context) {
+create_render_target_views :: proc(renderer: ^Renderer_Context, width: u32, height: u32) {
+    depth_clear := d3d12.CLEAR_VALUE{
+        Format = .D24_UNORM_S8_UINT,
+        DepthStencil = {
+            Depth = 1.0,
+            Stencil = 0,
+        },
+    }
+
+    depth_desc := d3d12.RESOURCE_DESC{
+        Dimension = .TEXTURE2D,
+        Format = .D24_UNORM_S8_UINT,
+        Width = u64(width),
+        Height = height,
+        Alignment = 0,
+        DepthOrArraySize = 1,
+        MipLevels = 1,
+        SampleDesc = {
+            Count = 1,
+            Quality = 0,
+        },
+        Layout = .UNKNOWN,
+        Flags = {.ALLOW_DEPTH_STENCIL}
+    }
+    renderer.depth_stencil = create_resource(renderer.device, .DEFAULT, &depth_desc, {.DEPTH_WRITE}, &depth_clear)
+
+    msaa_clear := d3d12.CLEAR_VALUE{
+        Format = .R8G8B8A8_UNORM,
+        Color = { 0, 0, 0, 0 },
+    }
+
+    msaa_desc := d3d12.RESOURCE_DESC{
+        Dimension = .TEXTURE2D,
+        Format = .R8G8B8A8_UNORM,
+        Width = u64(width),
+        Height = height,
+        DepthOrArraySize = 1,
+        MipLevels = 1,
+        SampleDesc = {
+            Count = N_MSAA_SAMPLES,
+            Quality = 0,
+        },
+        Flags = { .ALLOW_RENDER_TARGET, },
+    }
+    renderer.msaa_target = create_resource(renderer.device, .DEFAULT, &msaa_desc, {.RESOLVE_SOURCE}, &msaa_clear)
+
+    msaa_depth_desc := d3d12.RESOURCE_DESC{
+        Dimension = .TEXTURE2D,
+        Format = .D24_UNORM_S8_UINT,
+        Width = u64(width),
+        Height = height,
+        DepthOrArraySize = 1,
+        MipLevels = 1,
+        SampleDesc = {
+            Count = N_MSAA_SAMPLES,
+            Quality = 0,
+        },
+        Flags = { .ALLOW_DEPTH_STENCIL },
+    }
+    renderer.msaa_depth_stencil = create_resource(renderer.device, .DEFAULT, &msaa_depth_desc, {.DEPTH_WRITE}, &depth_clear)
+
     rtv_handle, dsv_handle: d3d12.CPU_DESCRIPTOR_HANDLE
     renderer.rtv_heap.heap->GetCPUDescriptorHandleForHeapStart(&rtv_handle)
     renderer.dsv_heap.heap->GetCPUDescriptorHandleForHeapStart(&dsv_handle)
+    renderer.rtv_heap.descriptor_count = 0
+    renderer.dsv_heap.descriptor_count = 0
     
-    // MSAA target
     renderer.device->CreateRenderTargetView(renderer.msaa_target, nil, rtv_handle)
     rtv_handle.ptr += uint(renderer.rtv_heap.descriptor_size)
     renderer.rtv_heap.descriptor_count += 1
@@ -164,7 +348,7 @@ Renderer_Context :: struct {
     device:                     ^d3d12.IDevice,
     fence:                      ^d3d12.IFence,
     fence_event:                w32.HANDLE,
-    swap_chain:                 ^dxgi.ISwapChain1,
+    swap_chain:                 ^dxgi.ISwapChain3,
     viewport:                   d3d12.VIEWPORT,
     scissor_rect:               d3d12.RECT,
     command_queue:              ^d3d12.ICommandQueue,
@@ -323,8 +507,13 @@ initialize_renderer :: proc(
         Flags = {.ALLOW_TEARING},
     }
 
-    hr = factory->CreateSwapChainForHwnd(renderer.command_queue, renderer.window, &swap_chain_desc, nil, nil, &renderer.swap_chain)
-    if hr < 0 do log.fatal("Failed to create DXGI swap chain")
+    swap_chain: ^dxgi.ISwapChain1
+    hr = factory->CreateSwapChainForHwnd(renderer.command_queue, renderer.window, &swap_chain_desc, nil, nil, &swap_chain)
+    if hr < 0 do log.fatal("Failed to create DXGI swap chain.")
+
+    hr = swap_chain->QueryInterface(dxgi.ISwapChain3_UUID, (^rawptr)(&renderer.swap_chain))
+    if hr < 0 do log.fatal("ISwapChain3 not available.")
+    swap_chain->Release()
 
     output: ^dxgi.IOutput
     renderer.swap_chain->GetContainingOutput(&output)
@@ -385,43 +574,6 @@ initialize_renderer :: proc(
     if hr < 0 do log.fatal("Failed to create DSV descriptor heap")
     renderer.dsv_heap.descriptor_size = renderer.device->GetDescriptorHandleIncrementSize(.DSV)
 
-    depth_clear := d3d12.CLEAR_VALUE{
-        Format = .D24_UNORM_S8_UINT,
-        DepthStencil = {
-            Depth = 1.0,
-            Stencil = 0,
-        },
-    }
-
-    resource_desc := d3d12.RESOURCE_DESC{
-        Dimension = .TEXTURE2D,
-        Format = .D24_UNORM_S8_UINT,
-        Width = u64(render_group.width),
-        Height = render_group.height,
-        Alignment = 0,
-        DepthOrArraySize = 1,
-        MipLevels = 1,
-        SampleDesc = {
-            Count = 1,
-            Quality = 0,
-        },
-        Layout = .UNKNOWN,
-        Flags = {.ALLOW_DEPTH_STENCIL}
-    }
-
-    heap_props := d3d12.HEAP_PROPERTIES{ Type = .DEFAULT }
-    hr = renderer.device->CreateCommittedResource(
-        &heap_props, 
-        {}, 
-        &resource_desc, 
-        { .DEPTH_WRITE }, 
-        &depth_clear, 
-        d3d12.IResource_UUID, 
-        (^rawptr)(&renderer.depth_stencil)
-    )
-    if hr < 0 do log.fatal("Failed to create depth stencil buffer")
-
-    // MSAA render target
     // Checking anti-aliasing support
     ms_quality_levels := d3d12.FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS{
         Format = .R8G8B8A8_UNORM,
@@ -429,62 +581,8 @@ initialize_renderer :: proc(
     }
     renderer.device->CheckFeatureSupport(.MULTISAMPLE_QUALITY_LEVELS, &ms_quality_levels, size_of(d3d12.FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS))
     assert(ms_quality_levels.NumQualityLevels > 0)
-
-    msaa_desc := d3d12.RESOURCE_DESC{
-        Dimension = .TEXTURE2D,
-        Format = .R8G8B8A8_UNORM,
-        Width = u64(render_group.width),
-        Height = render_group.height,
-        DepthOrArraySize = 1,
-        MipLevels = 1,
-        SampleDesc = {
-            Count = N_MSAA_SAMPLES,
-            Quality = 0,
-        },
-        Flags = { .ALLOW_RENDER_TARGET, },
-    }
-
-    msaa_target_clear := d3d12.CLEAR_VALUE{
-        Format = .R8G8B8A8_UNORM,
-        Color = { 0, 0, 0, 0 },
-    }
-
-    msaa_heap_props := d3d12.HEAP_PROPERTIES{ Type = .DEFAULT, }
-    renderer.device->CreateCommittedResource(
-        &msaa_heap_props,
-        {},
-        &msaa_desc,
-        { .RESOLVE_SOURCE },
-        &msaa_target_clear,
-        d3d12.IResource_UUID,
-        cast(^rawptr)&renderer.msaa_target
-    )
-
-    msaa_depth_desc := d3d12.RESOURCE_DESC{
-        Dimension = .TEXTURE2D,
-        Format = .D24_UNORM_S8_UINT,
-        Width = u64(render_group.width),
-        Height = render_group.height,
-        DepthOrArraySize = 1,
-        MipLevels = 1,
-        SampleDesc = {
-            Count = N_MSAA_SAMPLES,
-            Quality = 0,
-        },
-        Flags = { .ALLOW_DEPTH_STENCIL },
-    }
-
-    renderer.device->CreateCommittedResource(
-        &msaa_heap_props,
-        {},
-        &msaa_depth_desc,
-        { .DEPTH_WRITE },
-        &depth_clear,
-        d3d12.IResource_UUID,
-        cast(^rawptr)&renderer.msaa_depth_stencil
-    )
     
-    create_render_target_views(renderer)
+    create_render_target_views(renderer, render_group.width, render_group.height)
 
     // Shader resource views
     n_textures: u32 = 1
@@ -764,137 +862,6 @@ initialize_renderer :: proc(
     renderer.frame = 0
 }
 
-create_texture :: proc(
-    renderer: ^Renderer_Context, 
-    texture: ^ass.Texture, 
-    srv_handle: ^d3d12.CPU_DESCRIPTOR_HANDLE,
-) -> d3d12.RESOURCE_BARRIER {
-    format: dxgi.FORMAT
-    switch texture.channels {
-        case 1:    format = .R8_UNORM
-        case 2:    format = .R8G8_UNORM
-        case 3, 4: format = .R8G8B8A8_UNORM
-        case: log.fatal("Invalid channel number.")
-    }
-    texture_desc := d3d12.RESOURCE_DESC{
-        Dimension = .TEXTURE2D,
-        Width = u64(texture.width),
-        Height = u32(texture.height),
-        DepthOrArraySize = 1,
-        MipLevels = 1,
-        Format = format,
-        SampleDesc = { Count = 1, Quality = 0 },
-        Layout = .UNKNOWN,
-        Flags = {},
-    }
-    heap_props := d3d12.HEAP_PROPERTIES{ Type = .DEFAULT, }
-    texture_buffer: ^d3d12.IResource
-    hr := renderer.device->CreateCommittedResource(
-        &heap_props,
-        {},
-        &texture_desc,
-        { .COPY_DEST },
-        nil,
-        d3d12.IResource_UUID,
-        (^rawptr)(&texture_buffer)
-    )
-    if hr < 0 do log.fatal("Failed to create texture resource")
-    
-    upload_buffer_size: u64
-    subresource_footprint: d3d12.PLACED_SUBRESOURCE_FOOTPRINT
-    n_rows: u32
-    dst_pitch: u64
-    renderer.device->GetCopyableFootprints(&texture_desc, 0, 1, 0, &subresource_footprint, &n_rows, &dst_pitch, &upload_buffer_size)
-
-    upload_buffer, mapped_memory := create_mapped_buffer(renderer.device, u32(upload_buffer_size))
-    dst_mem := ([^]byte)(mapped_memory)
-    src_mem := texture.pixels
-    src_pitch := texture.width * texture.channels
-
-    if texture.channels == 3 {
-        for row in 0..<n_rows {
-            row_dst := dst_mem
-            for col in 0..<texture.height {
-                copy(row_dst[:3], src_mem[:3])
-                row_dst[3] = 0xff
-                row_dst = row_dst[4:]
-                src_mem = src_mem[3:]
-            }
-            dst_mem = dst_mem[subresource_footprint.Footprint.RowPitch:]
-        }
-    }
-    else {
-        for row in 0..<n_rows {
-            copy(dst_mem[:dst_pitch], src_mem[:src_pitch])
-            dst_mem = dst_mem[subresource_footprint.Footprint.RowPitch:]
-            src_mem = src_mem[src_pitch:]
-        }
-    }
-
-    upload_buffer->Unmap(0, nil)
-
-    dst := d3d12.TEXTURE_COPY_LOCATION{
-        Type = .SUBRESOURCE_INDEX,
-        pResource = texture_buffer,
-        SubresourceIndex = 0,
-    }
-
-    src := d3d12.TEXTURE_COPY_LOCATION{
-        Type = .PLACED_FOOTPRINT,
-        pResource = upload_buffer,
-        PlacedFootprint = subresource_footprint,
-    }
-
-    renderer.command_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nil)
-
-    srv_desc := d3d12.SHADER_RESOURCE_VIEW_DESC{
-        Format = format,
-        ViewDimension = .TEXTURE2D,
-        Shader4ComponentMapping = d3d12.DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Texture2D = {
-            MipLevels = 1,
-            MostDetailedMip = 0,
-        },
-    }
-    renderer.device->CreateShaderResourceView(texture_buffer, &srv_desc, srv_handle^)
-    texture.gpu_index = u32(renderer.srv_heap.descriptor_count)
-    srv_handle.ptr += uint(renderer.srv_heap.descriptor_size)
-    renderer.srv_heap.descriptor_count += 1
-
-    return {
-        Type = .TRANSITION,
-        Transition = {
-            pResource = texture_buffer,
-            StateBefore = {.COPY_DEST},
-            StateAfter = {.PIXEL_SHADER_RESOURCE},
-            Subresource = d3d12.RESOURCE_BARRIER_ALL_SUBRESOURCES,
-        },
-    }
-}
-
-create_structured_buffer :: proc(
-    renderer: ^Renderer_Context,
-    array: $T/[]$E,
-    srv_handle: ^d3d12.CPU_DESCRIPTOR_HANDLE
-) -> ^d3d12.IResource {
-    buffer := create_static_buffer(renderer, array)
-    srv_desc := d3d12.SHADER_RESOURCE_VIEW_DESC{
-        Format = .UNKNOWN,
-        ViewDimension = .BUFFER,
-        Shader4ComponentMapping = d3d12.DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Buffer = {
-            StructureByteStride = size_of(E),
-            FirstElement = 0,
-            NumElements = u32(len(array)),
-        }
-    }
-    renderer.device->CreateShaderResourceView(buffer, &srv_desc, srv_handle^)
-    renderer.srv_heap.descriptor_count += 1
-    srv_handle.ptr += uint(renderer.srv_heap.descriptor_size)
-
-    return buffer
-}
-
 handle_resize :: proc(renderer: ^Renderer_Context, render_group: ^Render_Group) {
     screen_rect: w32.RECT
     w32.GetClientRect(renderer.window, &screen_rect)
@@ -907,17 +874,24 @@ handle_resize :: proc(renderer: ^Renderer_Context, render_group: ^Render_Group) 
         render_group.height = new_height
         
         // Wait for GPU to finish
-        for &frame_context in renderer.frame_context {
-            next_fence_value := frame_context.fence_value + 1
-            renderer.command_queue->Signal(renderer.fence, next_fence_value)
-            if renderer.fence->GetCompletedValue() < next_fence_value {
-                renderer.fence->SetEventOnCompletion(next_fence_value, renderer.fence_event)
-                w32.WaitForSingleObject(renderer.fence_event, w32.INFINITE)
-            }
+        renderer.frame += 1
+        renderer.command_queue->Signal(renderer.fence, renderer.frame)
+        if renderer.fence->GetCompletedValue() < renderer.frame {
+            renderer.fence->SetEventOnCompletion(renderer.frame, renderer.fence_event)
+            w32.WaitForSingleObject(renderer.fence_event, w32.INFINITE)
         }
+        for &frame in renderer.frame_context do frame.fence_value = renderer.frame
 
         swap_chain_desc: dxgi.SWAP_CHAIN_DESC
         renderer.swap_chain->GetDesc(&swap_chain_desc)
+
+        for back_buffer in renderer.render_targets {
+            back_buffer->Release()
+        }
+        renderer.depth_stencil->Release()
+        renderer.msaa_target->Release()
+        renderer.msaa_depth_stencil->Release()
+
         hr := renderer.swap_chain->ResizeBuffers(
             N_BACK_BUFFERS,
             new_width,
@@ -926,7 +900,7 @@ handle_resize :: proc(renderer: ^Renderer_Context, render_group: ^Render_Group) 
             swap_chain_desc.Flags,
         )
 
-        create_render_target_views(renderer)
+        create_render_target_views(renderer, render_group.width, render_group.height)
 
         renderer.viewport.Width = f32(new_width)
         renderer.viewport.Height = f32(new_height)
@@ -944,7 +918,7 @@ render :: proc(memory: ^Game_Memory) {
     renderer := &memory.renderer
     group := &memory.render_group
     input := &memory.input
-    frame_index := renderer.frame % N_BACK_BUFFERS
+    frame_index := renderer.swap_chain->GetCurrentBackBufferIndex()
     frame_context := &renderer.frame_context[frame_index]
     ring_buffer := &renderer.ring_buffers[frame_index]
 
@@ -964,7 +938,7 @@ render :: proc(memory: ^Game_Memory) {
     }
 
     if renderer.fence->GetCompletedValue() < frame_context.fence_value {
-        renderer.fence->SetEventOnCompletion(renderer.frame, renderer.fence_event)
+        renderer.fence->SetEventOnCompletion(frame_context.fence_value, renderer.fence_event)
         w32.WaitForSingleObject(renderer.fence_event, w32.INFINITE)
     }
 
