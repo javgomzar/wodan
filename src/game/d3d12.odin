@@ -937,9 +937,13 @@ render :: proc(memory: ^Game_Memory) {
         }
     }
 
-    if renderer.fence->GetCompletedValue() < frame_context.fence_value {
-        renderer.fence->SetEventOnCompletion(frame_context.fence_value, renderer.fence_event)
-        w32.WaitForSingleObject(renderer.fence_event, w32.INFINITE)
+    for &frame_context in renderer.frame_context {
+        next_fence_value := frame_context.fence_value + 1
+        renderer.command_queue->Signal(renderer.fence, next_fence_value)
+        if renderer.fence->GetCompletedValue() < next_fence_value {
+            renderer.fence->SetEventOnCompletion(next_fence_value, renderer.fence_event)
+            w32.WaitForSingleObject(renderer.fence_event, w32.INFINITE)
+        }
     }
 
     frame_context.command_alloc->Reset()
