@@ -98,6 +98,7 @@ Camera :: struct {
     angle:    f32,
     pitch:    f32,
     distance: f32,
+    zoom:     f32,
 }
 
 radial_vector :: proc(angle: f32, pitch: f32) -> [3]f32 {
@@ -133,14 +134,14 @@ get_view_matrix :: proc(angle: f32, pitch: f32, distance: f32, position: [3]f32)
     return result
 }
 
-get_projection_matrix :: proc(width: f32, height: f32) -> matrix[4, 4]f32 {
+get_projection_matrix :: proc(width: f32, height: f32, zoom: f32 = 1.0) -> matrix[4, 4]f32 {
     a: f32 = width / height
     
     return {
-        1.0, 0.0, 0.0, 0.0,
-        0.0,   a, 0.0, 0.0,
-        0.0, 0.0, 1.0, 1.0,
-        0.0, 0.0,-1.0, 0.0,
+        zoom,      0.0, 0.0, 0.0,
+         0.0, a * zoom, 0.0, 0.0,
+         0.0,      0.0, 1.0, 1.0,
+         0.0,      0.0,-1.0, 0.0,
     }
 }
 
@@ -256,6 +257,7 @@ initialize_render_group :: proc(group: ^Render_Group, asset_manager: ^ass.Manage
     group.camera.angle = 45.0
     group.camera.pitch = 45.0
     group.camera.distance = 10.0
+    group.camera.zoom = 1.0
 
     group.light = {
         color = { 1.0, 1.0, 1.0, },

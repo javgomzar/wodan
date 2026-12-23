@@ -24,8 +24,14 @@ update_camera :: proc(camera: ^Camera, input: ^common.Input_Context) {
         if input.keyboard.key[.Right].is_down do camera.angle -= 0.75
     }
 
-    if input.mouse.wheel > 0      do camera.distance /= 1.2
-    else if input.mouse.wheel < 0 do camera.distance *= 1.2
+    if input.keyboard.key[.Control].is_down {
+        if input.mouse.wheel > 0      do camera.distance /= 1.2
+        else if input.mouse.wheel < 0 do camera.distance *= 1.2
+    }
+    else {
+        if input.mouse.wheel > 0      do camera.zoom *= 1.2
+        else if input.mouse.wheel < 0 do camera.zoom /= 1.2
+    }
 
     direction := linalg.Vector3f32{0, 0, 0}
     left := input.keyboard.key[.A].is_down
