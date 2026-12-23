@@ -104,17 +104,10 @@ main :: proc() {
         common.query_performance_frequency()
     }
 
-    // Delete old .pdb files:
-    old_pdbs, error := os.glob("bin/game?*.pdb")
-    if error != nil do log.fatal("Failed to search for old PDB files")
-    for pdb_file in old_pdbs {
-        error = os.remove(pdb_file)
-        if error != nil do log.fatal("Failed to remove old PDB files")
-    }
-
     game.initialize_render_group(&memory.render_group, &memory.asset_manager, 1280, 720)
     window := create_window(memory.render_group.width, memory.render_group.height)
 
+    game.clean_last_execution()
     game.load_code(code)
     code.reload(&memory)
     code.initialize(&memory)

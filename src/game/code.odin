@@ -37,6 +37,15 @@ Game_Code :: struct {
 source_dll_path :: "bin/game.dll"
 temp_dll_path :: "bin/game_temp.dll"
 
+clean_last_execution :: proc() {
+    old_pdbs, error := os.glob("bin/game?*.pdb")
+    if error != nil do log.fatal("Failed to search for old PDB files.")
+    for pdb_file in old_pdbs {
+        error = os.remove(pdb_file)
+        if error != nil do log.fatal("Failed to remove old PDB files.")
+    }
+}
+
 load_code :: proc(code: ^Game_Code) {
     error := os.copy_file(temp_dll_path, source_dll_path)
     for error == io.Error.Permission_Denied {
