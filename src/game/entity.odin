@@ -69,8 +69,8 @@ initialize_entity_manager :: proc(asset_manager: ^ass.Manager, manager: ^Entity_
     male.gender = .Male
     male.race = .Human
     male.tags = { .Render, .Animated, .Character }
-    male.eyebrow_color = {1, 0 ,1}
-    //ass.start_animator(asset_manager, &male.animator, ass.ass_id("A_TPose"))
+    male.eyebrow_color = {1, 0, 1}
+    ass.start_animator(asset_manager, &male.animator, ass.ass_id("Dance_Loop"), ass.ass_id("Human_Male.glb.skeleton_21"))
 
     // Female
     female := create_entity(manager)

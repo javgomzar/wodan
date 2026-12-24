@@ -1,9 +1,5 @@
 package ass
 
-import "core:log"
-import "core:slice"
-import "core:container/pool"
-
 
 Topology :: enum u32 {
     Point,
@@ -43,6 +39,7 @@ Primitive :: struct {
 
 Mesh :: struct {
     primitives: []Primitive,
+    skeleton:   ID,
 }
 
 release_mesh :: proc(mesh: ^Mesh) {

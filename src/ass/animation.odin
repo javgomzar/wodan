@@ -65,20 +65,22 @@ Animator_Loop :: enum {
 }
 
 Animator :: struct {
-    time:      f32,
-    animation: ^Asset,
-    skeleton:  ^Skeleton,
-    loop:      Animator_Loop,
-    indices:   []int,
-    poses:     []Joint_Pose,
-    transform: [][16]f32,
-    active:    bool,
+    time:        f32,
+    animation:   ^Asset,
+    skeleton:    ^Skeleton,
+    loop:        Animator_Loop,
+    mesh_joints: []Joint_ID,
+    indices:     []int,
+    poses:       []Joint_Pose,
+    transform:   [][16]f32,
+    active:      bool,
 }
 
 start_animator :: proc(
     manager: ^Manager,
     animator: ^Animator,
     animation: ID,
+    mesh_skeleton_id: ID,
     loop: Animator_Loop = .Repeat
 ) {
     animator.time = 0
@@ -100,6 +102,25 @@ start_animator :: proc(
     }
     animator.transform = make([][16]f32, len(animator.skeleton.joints))
     animator.active = true
+
+    // Remap joint indices: Animation and mesh skeletons might be in different orders
+    animator.mesh_joints = make([]Joint_ID, len(animator.skeleton.joints))
+    mesh_skeleton := get_asset(manager, mesh_skeleton_id, Skeleton)
+    mesh_skeleton_id := mesh_skeleton_id
+    for animation_joint in animator.skeleton.joints {
+        mesh_joint_id: Joint_ID = -1
+        for mesh_joint in mesh_skeleton.joints {
+            if mesh_joint.name == animation_joint.name {
+                mesh_joint_id = mesh_joint.id
+            }
+        }
+        if mesh_joint_id == -1 {
+            log.fatal("Joint '", animation_joint.name, "' wasn't found in skeleton with ID '", str_id(&mesh_skeleton_id), "'.", sep="")
+        }
+        else {
+            animator.mesh_joints[animation_joint.id] = mesh_joint_id
+        }
+    }
 }
 
 update_animator :: proc(animator: ^Animator, dt: f32) {
@@ -224,6 +245,6 @@ update_animator :: proc(animator: ^Animator, dt: f32) {
         pose := animator.poses[index]
         pose_matrix := linalg.matrix4_from_trs_f32(pose.translation, pose.rotation, pose.scale)
         output := linalg.transpose(parent_transform * pose_matrix * linalg.transpose(bone.inverse_bind))
-        animator.transform[index] = transmute([16]f32)output
+        animator.transform[animator.mesh_joints[index]] = transmute([16]f32)output
     }
 }

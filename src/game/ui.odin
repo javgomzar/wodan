@@ -661,7 +661,7 @@ update_ui :: proc(memory: ^Game_Memory) {
         UI_Table("timing_table", memory.time_records, alignments = [2]UI_Alignment{.Max, .Max})
         common.clear_time_records()
     }
-    entity := &memory.entity_manager.entities[2]
+    entity := &memory.entity_manager.entities[1]
     UI_Animator("test_animator", entity)
 
     // Compute layout

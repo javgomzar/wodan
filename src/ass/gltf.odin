@@ -42,6 +42,7 @@ GLTF_Node :: struct {
     scale:       Maybe([3]f32),
     translation: Maybe([3]f32),
     mesh:        Maybe(int),
+    skin:        Maybe(int),
 }
 
 GLTF_Scene :: struct {
@@ -344,34 +345,14 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
             skeleton_node_to_index[skin_index] = make(map[int]Joint_ID, context.temp_allocator)
             node_to_index := &skeleton_node_to_index[skin_index]
 
-            // Sort by name
-            Joint_Entry :: struct {
-                name: string,
-                node_index: int,
-                joint_index: int
-            }
-            entries := make([]Joint_Entry, n_joints)
-            defer delete(entries)
+            // Build map node_index -> joint_index
             for node_index, joint_index in skin.joints {
                 gltf_joint := gltf_asset.nodes[node_index]
-                entries[joint_index] = {
-                    name = gltf_joint.name,
-                    node_index = node_index,
-                    joint_index = joint_index,
-                }
-            }
-
-            slice.sort_by(entries, proc(a, b: Joint_Entry) -> bool {
-                return a.name < b.name
-            })
-
-            // Build map node_index -> joint_index
-            for entry, joint_index in entries {
                 joint := &skeleton.joints[joint_index]
                 joint.id = Joint_ID(joint_index)
-                joint.name = entry.name
+                joint.name = gltf_joint.name
                 joint.parent = -1
-                node_to_index[entry.node_index] = joint.id
+                node_to_index[node_index] = joint.id
             }
             
             // Build hierarchy
@@ -540,8 +521,8 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
                 assert(input_accessor.count == output_accessor.count)
 
                 input_bufferview := gltf_asset.bufferViews[input_accessor.bufferView]
-                input_start := input_bufferview.byteOffset
-                input_end := input_bufferview.byteOffset + input_bufferview.byteLength
+                input_start := input_bufferview.byteOffset + input_accessor.byteOffset
+                input_end := input_bufferview.byteOffset + input_accessor.byteOffset + input_bufferview.byteLength
                 input_bytes := gltf_asset.buffers[input_bufferview.buffer].memory[input_start:input_end]
                 channel.input = make([]f32, input_accessor.count, allocator)
                 input_data := cast([^]f32)raw_data(input_bytes)
@@ -568,7 +549,7 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
                 }
 
                 output_bufferview := gltf_asset.bufferViews[output_accessor.bufferView]
-                output_start := output_bufferview.byteOffset
+                output_start := output_bufferview.byteOffset + output_accessor.byteOffset
                 output_end := output_bufferview.byteOffset + output_bufferview.byteLength
                 output_bytes := gltf_asset.buffers[output_bufferview.buffer].memory[output_start:output_end]
                 output_components := get_accessor_type_components(output_accessor.type)
@@ -579,7 +560,7 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
         }
 
         end := common.get_wall_clock()
-        log.info("GLTF:", 
+        log.info("GLTF:",
             n_skeletons, n_skeletons > 1? "skeletons" : "skeleton", "and",
             n_animations, n_animations > 1? "animations" : "animation", "loaded in", 
             common.get_seconds_elapsed(start, end), "seconds."
@@ -589,7 +570,7 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
     // Load meshes
     if n_meshes > 0 {
         start := common.get_wall_clock()
-        for gltf_mesh in gltf_asset.meshes {
+        for gltf_mesh, mesh_index in gltf_asset.meshes {
             mesh := add_asset(assets, gltf_mesh.name, Mesh)
             mesh.primitives = make([]Primitive, len(gltf_mesh.primitives), allocator)
     
@@ -701,6 +682,17 @@ import_glb_asset :: proc(assets: ^[dynamic]Asset, path: string, allocator: mem.A
                 if !ok {
                     for &attribute in primitive.attributes {
                         attribute.color = {1, 1, 1, 1}
+                    }
+                }
+            }
+
+            // Link skin with mesh
+            for node in gltf_asset.nodes {
+                if node_mesh_index, mesh_ok := node.mesh.?; mesh_ok {
+                    if node_mesh_index == mesh_index {
+                        if skin, skin_ok := node.skin.?; skin_ok {
+                            mesh.skeleton = skeletons[skin]
+                        }
                     }
                 }
             }
