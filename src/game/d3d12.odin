@@ -968,7 +968,7 @@ render :: proc(memory: ^Game_Memory) {
 
     // Global constant buffer
     global_cb := Global_Constant_Buffer{
-        projection = get_projection_matrix(f32(group.width), f32(group.height)),
+        projection = get_projection_matrix(f32(group.width), f32(group.height), group.camera.zoom),
         view = get_view_matrix(group.camera.angle, group.camera.pitch, group.camera.distance, group.camera.position),
         resolution = {f32(group.width), f32(group.height)},
         mouse = input.mouse.cursor,
